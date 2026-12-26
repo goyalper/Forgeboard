@@ -56,6 +56,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 }
                 if (accessor.getUser() == null) throw new AccessDeniedException("Sign-in required.");
                 AppUser user = users.findByEmailIgnoreCase(accessor.getUser().getName())
+                        .filter(AppUser::isEnabled)
                         .orElseThrow(() -> new AccessDeniedException("Account not found."));
                 if (destination.startsWith("/topic/boards/")) {
                     Long boardId = Long.valueOf(destination.substring("/topic/boards/".length()));

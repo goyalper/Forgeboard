@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('Enter your code')}"></head>
+<body class="auth-page">
+<section th:replace="~{fragments :: showcase('One more step.', 'Two-factor authentication keeps your workspace closed to anyone who only has your password.')}"></section>
+<main class="auth-side"><div class="auth-card">
+  <h1>Enter your code</h1>
+  <p class="lead">Open your authenticator app and type the 6-digit code for ForgeBoard.</p>
+  <div class="alert" role="alert" th:if="${error}" th:text="${error}"></div>
+  <form method="post" th:action="@{/login/verify}" class="form">
+    <label>Code<input class="code-input" name="code" required autofocus autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="20"><small>Lost your phone? Enter one of your recovery codes instead.</small></label>
+    <button class="btn btn-primary btn-wide" type="submit">Verify and sign in</button>
+  </form>
+  <p class="auth-foot"><a href="/login" data-key="n">Back to sign in</a></p>
+</div></main>
+<script src="/js/auth.js?v=20261227"></script>
+</body>
+</html>

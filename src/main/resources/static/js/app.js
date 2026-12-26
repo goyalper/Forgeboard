@@ -1,128 +1,386 @@
-/* ForgeBoard client — server-owned data, no local task database. */
+/* ForgeBoard client: data always comes from the server. Keyboard shortcuts live in shortcuts.js, the profile page in profile.js. */
 const API='/api';
-const state={me:null,boards:[],boardId:null,columns:[],tasks:[],members:[],tickets:[],view:'overview',boardView:'kanban',stomp:null,subscription:null,workspaceSubscription:null,dragged:null,taskId:null,locks:[],lockRenewal:null,analytics:null,billing:null,calendarMonth:new Date(new Date().getFullYear(),new Date().getMonth(),1),notifications:[],unreadNotifications:0};
+const state={me:null,boards:[],boardId:null,columns:[],tasks:[],members:[],tickets:[],view:'overview',boardView:'kanban',stomp:null,subscription:null,workspaceSubscription:null,dragged:null,focusTask:null,taskId:null,locks:[],lockRenewal:null,calendarMonth:startOfMonth(),notifications:[]};
 const $=s=>document.querySelector(s); const $$=s=>[...document.querySelectorAll(s)];
 const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const csrfToken=()=>document.querySelector('meta[name="csrf-token"]')?.content||'';
-const csrfHeader=()=>document.querySelector('meta[name="csrf-header"]')?.content||'X-XSRF-TOKEN';
-async function api(path,method='GET',body){const headers={'Accept':'application/json'};if(!(body instanceof FormData))headers['Content-Type']='application/json';if(!['GET','HEAD','OPTIONS'].includes(method))headers[csrfHeader()]=csrfToken();const res=await fetch(API+path,{method,credentials:'same-origin',headers,body:body===undefined?undefined:(body instanceof FormData?body:JSON.stringify(body))});if(res.status===204)return null;const type=res.headers.get('content-type')||'';let data=type.includes('json')?await res.json():await res.text();if(!res.ok){const message=typeof data==='string'?data:(data.error||data.message||'Something went wrong.');throw new Error(message);}return data;}
-function toast(message,type='success'){const el=document.createElement('div');el.className='toast '+type;el.textContent=message;$('#toastStack').append(el);setTimeout(()=>el.remove(),3600);}
+const icon=n=>`<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const empty=text=>`<div class="empty-state">${text}</div>`;
+const titleCase=v=>{const s=String(v||'').replaceAll('_',' ').toLowerCase();return s.charAt(0).toUpperCase()+s.slice(1);};
+const priorityTag=p=>`<span class="priority p-${escapeHtml(p)}">${titleCase(escapeHtml(p))}</span>`;
+const PRIORITIES=['LOW','MEDIUM','HIGH','URGENT'];
+const isAdmin=()=>['OWNER','ADMIN'].includes(state.me?.role);
+function startOfMonth(offset=0,from=new Date()){return new Date(from.getFullYear(),from.getMonth()+offset,1);}
+
+async function api(path,method='GET',body){
+  const headers={'Accept':'application/json'};
+  if(!(body instanceof FormData))headers['Content-Type']='application/json';
+  if(method!=='GET')headers[$('meta[name="csrf-header"]').content]=$('meta[name="csrf-token"]').content;
+  const res=await fetch(API+path,{method,credentials:'same-origin',headers,body:body===undefined||body instanceof FormData?body:JSON.stringify(body)});
+  if(res.status===401){location.href='/login';throw new Error('Please sign in again.');}
+  if(res.status===204)return null;
+  const data=(res.headers.get('content-type')||'').includes('json')?await res.json():await res.text();
+  if(!res.ok)throw new Error(typeof data==='string'?data:(data.error||data.message||'Something went wrong.'));
+  return data;
+}
+/** Runs an action and shows its error, if any, as a message. */
+async function attempt(action){try{return await action();}catch(e){toast(e.message,'error');}}
+function toast(message,type='success'){
+  const el=document.createElement('div');el.className='toast '+type;el.textContent=message;
+  const stack=$('#toastStack');stack.append(el);
+  // Reopening puts the messages above any dialog that is open.
+  if(stack.hidePopover){if(stack.matches(':popover-open'))stack.hidePopover();stack.showPopover();}
+  setTimeout(()=>el.remove(),4200);
+}
 function initials(name){return (name||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();}
-function friendlyDate(date){if(!date)return 'No due date';const d=new Date(date+'T00:00:00');return d.toLocaleDateString(undefined,{month:'short',day:'numeric'});}
-function showView(name){if(!$('#view-'+name))return;state.view=name;$$('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+name));$$('.nav-item').forEach(x=>x.classList.toggle('active',x.dataset.view===name));$('#crumbCurrent').textContent=({overview:'Overview',board:'Boards',calendar:'Calendar',history:'Activity history',analytics:'Analytics',team:'People',billing:'Plans & billing',support:'Help & support',settings:'Settings',platform:'Platform console'})[name]||name;closeSidebar();if(name==='board')refreshBoard();if(name==='calendar')loadCalendar();if(name==='history')loadHistory();if(name==='analytics')loadAnalytics();if(name==='team')loadMembers();if(name==='billing')loadBilling();if(name==='support')loadTickets();if(name==='settings')loadProfile();if(name==='platform')loadPlatform();}
+function avatar(name,color,size=''){return name&&name!=='Unassigned'?`<span class="avatar ${size}" style="${/^#[0-9a-f]{6}$/i.test(color||'')?'background:'+color:''}" title="${escapeHtml(name)}">${escapeHtml(initials(name))}</span>`:`<span class="avatar none ${size}" title="Unassigned">–</span>`;}
+function friendlyDate(date){return date?new Date(date+'T00:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'}):'No due date';}
+function isoDate(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+
+// ---- Views, dialogs
+const VIEWS={overview:loadOverview,board:refreshBoard,calendar:loadCalendar,history:loadHistory,analytics:loadAnalytics,team:loadMembers,billing:loadBilling,support:loadTickets,profile:()=>loadProfile(),platform:loadPlatform};
+function showView(name){
+  if(!$('#view-'+name))return;
+  state.view=name;
+  $$('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+name));
+  $$('.nav-item').forEach(x=>{const on=x.dataset.view===name;x.classList.toggle('active',on);if(on)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');});
+  closeSidebar();window.scrollTo(0,0);
+  return VIEWS[name]();
+}
 function closeSidebar(){$('#sidebar').classList.remove('open');$('#mobileScrim').classList.remove('show');}
-function openSidebar(){$('#sidebar').classList.add('open');$('#mobileScrim').classList.add('show');}
-function showModal(title,kicker,html){$('#modalContent').innerHTML=`<div class="modal-head"><div><div class="modal-kicker">${escapeHtml(kicker||'WORKSPACE')}</div><h2 id="modalTitle">${escapeHtml(title)}</h2></div><button class="modal-close" type="button" id="modalClose">×</button></div><div class="modal-body">${html}</div>`;$('#modalBackdrop').classList.add('open');$('#modalClose').onclick=closeModal;}
-function closeModal(){releaseTaskLocks();$('#modalBackdrop').classList.remove('open');$('#modalContent').innerHTML='';}
-document.querySelector('#backToTop')?.addEventListener('click',e=>{e.preventDefault();window.scrollTo({top:0,behavior:'smooth'});});
-$('#modalBackdrop').addEventListener('click',e=>{if(e.target===$('#modalBackdrop'))closeModal();});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#globalSearch').focus();}});
-async function bootstrap(){try{state.me=await api('/me');$('#sidebarName').textContent=state.me.name;$('#sidebarEmail').textContent=state.me.email;$('#sidebarAvatar').textContent=initials(state.me.name);$('#profileShortcut').textContent=initials(state.me.name);await Promise.all([loadBoards(),loadMembers()]);await loadOverview();await loadNotifications();if(!["OWNER","ADMIN"].includes(state.me.role))$("#addMemberBtn").style.display="none";setupRealtime();const greeting=new Date().getHours();$('#greetingWord').textContent=greeting<12?'morning':greeting<17?'afternoon':'evening';}catch(e){toast(e.message,'error');}}
-async function loadBoards(){state.boards=await api('/boards');$('#sidebarBoardCount').textContent=state.boards.length;const select=$('#boardSelect');select.innerHTML=state.boards.map(b=>`<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');if(!state.boards.length){state.boardId=null;$('#boardRoot').innerHTML='<div class="loading-block">No boards yet. Create your first board to get started.</div>';return;}if(!state.boards.some(b=>b.id===state.boardId))state.boardId=state.boards[0].id;select.value=state.boardId;}
-async function loadOverview(){const [ana,boards]=await Promise.all([api('/analytics'),api('/boards')]);state.analytics=ana;$('#statBoards').textContent=ana.boards;$('#statTasks').textContent=ana.tasks;$('#statCompleted').textContent=ana.completed;$('#statCompletion').textContent=ana.completionPercent+'%';$('#statProgressBar').style.width=ana.completionPercent+'%';$('#statOverdue').textContent=ana.overdue;$('#donutPercent').textContent=ana.completionPercent+'%';$('#overviewDonut').style.background=`conic-gradient(#6b5ce7 ${ana.completionPercent}%, #eeeff5 0)`;
-const priority=ana.priorities||{};const order=[['URGENT','#dd6572'],['HIGH','#e99b43'],['MEDIUM','#4b8ce8'],['LOW','#27a77c']];$('#overviewLegend').innerHTML=order.map(([key,color])=>`<div class="legend-item"><span class="legend-dot" style="background:${color}"></span>${key[0]+key.slice(1).toLowerCase()}<strong>${priority[key]||0}</strong></div>`).join('');$('#priorityGrid').innerHTML=order.map(([key])=>`<div class="priority-tile ${key.toLowerCase()}"><span>${key[0]+key.slice(1).toLowerCase()} priority</span><b>${priority[key]||0}</b></div>`).join('');$('#overviewBoardList').innerHTML=boards.length?boards.slice(0,5).map(b=>`<button class="board-list-item" data-open-board="${b.id}"><span class="board-list-icon">▦</span><span class="board-list-copy"><b>${escapeHtml(b.name)}</b><small>${escapeHtml(b.description||'Project board')}</small></span><span class="board-list-arrow">→</span></button>`).join(''):'<div class="empty-state">No boards yet. Create one to get started.</div>';$$('[data-open-board]').forEach(btn=>btn.onclick=()=>{state.boardId=Number(btn.dataset.openBoard);showView('board');});}
-async function refreshBoard(){if(!state.boardId){await loadBoards();if(!state.boardId)return;}try{const [boardList,cols,tasks]=await Promise.all([api('/boards'),api(`/boards/${state.boardId}/columns`),api(`/boards/${state.boardId}/tasks`)]);state.boards=boardList;state.columns=cols;state.tasks=tasks;$('#boardSelect').innerHTML=boardList.map(b=>`<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');$('#boardSelect').value=String(state.boardId);const board=boardList.find(b=>b.id===state.boardId);$('#boardTitle').textContent=board?.name||'Board';$('#boardDescription').textContent=board?.description||'A focused view of your project.';$('#taskCountLabel').textContent=tasks.length+' tasks';$('#boardGroupCount').textContent=cols.length+' groups';$('#sidebarBoardCount').textContent=boardList.length;renderBoard();if(state.stomp?.connected)subscribeBoard();}catch(e){toast(e.message,'error');}}
-function filteredTasks(){const q=($('#boardSearch')?.value||'').toLowerCase().trim();return state.tasks.filter(t=>!q||`${t.title} ${t.description} ${t.assignee} ${t.priority}`.toLowerCase().includes(q));}
-function renderBoard(){const tasks=filteredTasks();if(state.boardView==='list'){renderList(tasks);$('#boardRoot').classList.add('hidden');$('#listRoot').classList.remove('hidden');return;}$('#boardRoot').classList.remove('hidden');$('#listRoot').classList.add('hidden');$('#boardRoot').innerHTML=state.columns.map((col,i)=>{const rows=tasks.filter(t=>t.columnId===col.id).sort((a,b)=>(a.position??0)-(b.position??0)||a.id-b.id);return `<section class="column" data-col="${col.id}"><div class="column-head" draggable="true" data-column-drag="${col.id}" title="Drag to reorder group"><span class="column-color" style="background:${['#8b7cf0','#4c9de1','#e8a34c','#39aa83'][i%4]}"></span><strong>${escapeHtml(col.name)}</strong><span class="column-count">${rows.length}</span><button class="icon-btn column-menu" data-column-menu="${col.id}" title="Group options">···</button></div><div class="task-list" data-drop="${col.id}">${rows.map(taskCard).join('')||'<div class="column-empty">Drop a task here</div>'}</div><button class="column-add" data-add-task="${col.id}">＋ Add a task</button></section>`;}).join('')||'<div class="loading-block">This board has no groups yet. Add a group to begin.</div>';bindBoardEvents();}
-function taskCard(t){const overdue=t.dueDate&&new Date(t.dueDate+'T00:00:00')<new Date(new Date().toDateString());return `<article class="task-card" draggable="true" data-task="${t.id}"><span class="task-priority priority-${escapeHtml(t.priority)}">${escapeHtml(t.priority)}</span><b class="task-card-title">${escapeHtml(t.title)} ${t.recurrenceType&&t.recurrenceType!=='NONE'?'<span class="recurrence-mark" title="Recurring task">↻</span>':''}</b>${t.description?`<p class="task-card-desc">${escapeHtml(t.description)}</p>`:''}<div class="task-card-footer"><span class="task-assignee"><span class="mini-avatar">${escapeHtml(initials(t.assignee))}</span>${escapeHtml(t.assignee||'Unassigned')}</span><span class="task-due ${overdue?'overdue':''}">${t.dueDate?friendlyDate(t.dueDate):''}</span></div></article>`;}
-function renderList(tasks){$('#listRoot').innerHTML=`<table class="task-table"><thead><tr><th>Task</th><th>Group</th><th>Priority</th><th>Assignee</th><th>Due date</th></tr></thead><tbody>${tasks.map(t=>`<tr data-task="${t.id}"><td><b>${escapeHtml(t.title)}</b></td><td><span class="status-pill">${escapeHtml(state.columns.find(c=>c.id===t.columnId)?.name||'—')}</span></td><td><span class="task-priority priority-${escapeHtml(t.priority)}">${escapeHtml(t.priority)}</span></td><td>${escapeHtml(t.assignee||'Unassigned')}</td><td>${friendlyDate(t.dueDate)}</td></tr>`).join('')||'<tr><td colspan="5" class="table-empty">No matching tasks.</td></tr>'}</tbody></table>`;$('#listRoot').querySelectorAll('[data-task]').forEach(row=>row.onclick=()=>openTask(Number(row.dataset.task)));}
+function showModal(title,html){
+  $('#modalContent').innerHTML=`<div class="modal-head"><h2 id="modalTitle">${escapeHtml(title)}</h2><button class="icon-btn" type="button" data-close aria-label="Close" title="Close (Esc)">${icon('close')}</button></div><div class="modal-body">${html}</div>`;
+  decorateShortcuts($('#modalContent'));
+  if(!$('#modal').open)$('#modal').showModal();
+  $('#modalContent [autofocus]')?.focus();
+}
+function closeModal(){releaseTaskLocks();$('#modalContent').innerHTML='';if($('#modal').open)$('#modal').close();}
+/** Opens a dialog with one form. The dialog closes when save succeeds. */
+function formModal(title,fields,submit,save,left=''){
+  showModal(title,`<form class="form" id="modalForm">${fields}<div class="modal-footer">${left}<button type="button" class="btn btn-secondary" data-close>Cancel</button><button class="btn btn-primary" type="submit">${submit}</button></div></form>`);
+  onSubmit('#modalForm',async data=>{const after=await save(data);closeModal();if(after)await after();});
+}
+function onSubmit(selector,handler){
+  $(selector).onsubmit=async e=>{
+    e.preventDefault();const button=e.target.querySelector('[type=submit]');if(button?.disabled)return;
+    if(button)button.disabled=true;
+    await attempt(()=>handler(Object.fromEntries(new FormData(e.target)),e.target));
+    if(button)button.disabled=false;
+  };
+}
+function confirmAction(message,label='Delete'){
+  const box=$('#confirm');$('#confirmText').textContent=message;$('#confirmYes').textContent=label;box.returnValue='no';box.showModal();
+  return new Promise(done=>box.addEventListener('close',()=>done(box.returnValue==='yes'),{once:true}));
+}
+$('#modal').addEventListener('cancel',e=>{e.preventDefault();closeModal();});
+$('#modal').addEventListener('close',()=>{if(!$('#modal').open&&$('#modalContent').innerHTML)closeModal();});
+$('#modal').addEventListener('click',e=>{if(e.target===$('#modal')||e.target.closest('[data-close]'))closeModal();});
+
+// ---- Start
+async function bootstrap(){
+  const hour=new Date().getHours();$('#greeting').textContent='Good '+(hour<12?'morning':hour<17?'afternoon':'evening');
+  await attempt(async()=>{
+    state.me=await api('/me');showIdentity();
+    await Promise.all([loadBoards(),loadMembers()]);
+    if(!isAdmin())$$('[data-cmd="member.new"]').forEach(b=>b.classList.add('hidden'));
+    setupRealtime();loadNotifications();
+    const params=new URLSearchParams(location.search);history.replaceState(null,'',location.pathname);
+    if(params.has('task'))return openTaskAnywhere(Number(params.get('task')));
+    if(params.has('google')){showView('profile');return params.get('google')==='connected'?toast('Google connected. You can now sign in with it.'):toast('Choose the Google account that uses '+state.me.email+'. If that account is already connected elsewhere, disconnect it there first.','error');}
+    await showView($('#view-'+params.get('view'))?params.get('view'):'overview');
+  });
+}
+function showIdentity(){
+  $('#sidebarName').textContent=$('#greetingName').textContent=state.me.name;$('#sidebarEmail').textContent=state.me.email;
+  for(const id of ['#sidebarAvatar','#topAvatar','#profileAvatar']){$(id).textContent=initials(state.me.name);$(id).style.background=state.me.avatarColor||'';}
+}
+async function openTaskAnywhere(id,boardId){
+  if(!boardId)boardId=(await api(`/tasks/${id}`)).boardId;
+  state.boardId=boardId;await showView('board');await openTask(id);
+}
+
+// ---- Overview
+async function loadBoards(){
+  state.boards=await api('/boards');
+  if(!state.boards.some(b=>b.id===state.boardId))state.boardId=state.boards[0]?.id??null;
+  $('#boardSelect').innerHTML=state.boards.map(b=>`<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');
+  $('#boardSelect').value=String(state.boardId??'');
+}
+async function loadOverview(){return attempt(async()=>{
+  const [a,due]=await Promise.all([api('/analytics'),api('/due')]);
+  $('#statBoards').textContent=a.boards;$('#statTasks').textContent=a.tasks;$('#statOverdue').textContent=a.overdue;$('#statOverdue').classList.toggle('late',a.overdue>0);
+  $('#statCompletion').textContent=a.completionPercent+'%';$('#statCompletedText').textContent=`of tasks finished (${a.completed} of ${a.tasks})`;$('#statProgressBar').style.width=a.completionPercent+'%';
+  const today=isoDate(new Date());
+  $('#dueList').innerHTML=due.map(t=>`<button class="row" data-row data-open-task="${t.id}" data-board="${t.boardId}"><span class="dot p-${escapeHtml(t.priority)}" title="${titleCase(t.priority)} priority"></span><span class="row-main"><b>${escapeHtml(t.title)}</b><small>${escapeHtml(t.board)}</small></span><span class="row-end ${t.dueDate<today?'overdue':''}">${t.dueDate<today?'Late, ':''}${t.dueDate===today?'Today':friendlyDate(t.dueDate)}</span></button>`).join('')||empty('Nothing is due this week.');
+  $('#overviewBoardList').innerHTML=state.boards.slice(0,6).map(b=>`<button class="row" data-row data-open-board="${b.id}">${icon('board')}<span class="row-main"><b>${escapeHtml(b.name)}</b>${b.description?`<small>${escapeHtml(b.description)}</small>`:''}</span></button>`).join('')||empty('No boards yet. Create one to get started.');
+  const mix=[...PRIORITIES].reverse().map(p=>[p,a.priorities[p]||0]);
+  $('#priorityMix').innerHTML=`<div class="mix-bar">${mix.filter(m=>m[1]).map(([p,n])=>`<i class="p-${p}" style="flex:${n}"></i>`).join('')}</div><div class="mix-key">${mix.map(([p,n])=>`<div>${priorityTag(p)}<b>${n}</b></div>`).join('')}</div>`;
+});}
+document.addEventListener('click',e=>{
+  const task=e.target.closest('[data-open-task]'),board=e.target.closest('[data-open-board]');
+  if(task)attempt(()=>openTaskAnywhere(Number(task.dataset.openTask),Number(task.dataset.board)));
+  if(board){state.boardId=Number(board.dataset.openBoard);showView('board');}
+});
+
+// ---- Board
+async function refreshBoard(){return attempt(async()=>{
+  await loadBoards();
+  const board=state.boards.find(b=>b.id===state.boardId);
+  if(!board){state.columns=[];state.tasks=[];$('#boardDescription').textContent=$('#taskCountLabel').textContent='';$('#listRoot').classList.add('hidden');$('#boardRoot').classList.remove('hidden');$('#boardRoot').innerHTML=empty('No boards yet. Create your first board to get started.');return;}
+  [state.columns,state.tasks]=await Promise.all([api(`/boards/${board.id}/columns`),api(`/boards/${board.id}/tasks`)]);
+  $('#boardDescription').textContent=board.description?board.description.replace(/([^.!?])$/,'$1.'):'';
+  $('#taskCountLabel').textContent=`${state.tasks.length} ${state.tasks.length===1?'task':'tasks'} in ${state.columns.length} ${state.columns.length===1?'group':'groups'}.`;
+  renderBoard();subscribeBoard();
+});}
+function filteredTasks(){const q=$('#boardSearch').value.toLowerCase().trim();return state.tasks.filter(t=>!q||`${t.title} ${t.description} ${t.assignee} ${t.priority}`.toLowerCase().includes(q));}
+function columnTasks(tasks,id){return tasks.filter(t=>t.columnId===id).sort((a,b)=>(a.position??0)-(b.position??0)||a.id-b.id);}
+function renderBoard(){
+  const focused=state.focusTask??document.activeElement?.closest?.('[data-task]')?.dataset.task;state.focusTask=null;
+  const tasks=filteredTasks(),list=state.boardView==='list';
+  $('#boardRoot').classList.toggle('hidden',list);$('#listRoot').classList.toggle('hidden',!list);
+  if(list)renderList(tasks);
+  else{
+    const scroll=new Map($$('.column').map(c=>[c.dataset.col,c.querySelector('.task-list').scrollTop]));
+    $('#boardRoot').innerHTML=state.columns.map(col=>{const rows=columnTasks(tasks,col.id);return `<section class="column" data-col="${col.id}" aria-label="${escapeHtml(col.name)}"><div class="column-head" draggable="true" data-column-drag="${col.id}" title="Drag to reorder group"><strong>${escapeHtml(col.name)}</strong><span class="column-count">${rows.length}</span><button class="icon-btn" data-column-menu="${col.id}" aria-label="Edit group ${escapeHtml(col.name)}" title="Edit group (G)">${icon('more')}</button></div><div class="task-list" data-drop="${col.id}">${rows.map(taskCard).join('')||'<div class="column-empty">No tasks here</div>'}</div><button class="column-add" data-add-task="${col.id}">Add a task</button></section>`;}).join('')||empty('This board has no groups yet. Add a group to begin.');
+    $$('.column').forEach(c=>{c.querySelector('.task-list').scrollTop=scroll.get(c.dataset.col)||0;});
+    bindBoardEvents();
+  }
+  if(focused)$(`#view-board [data-task="${focused}"]`)?.focus();
+}
+function assigneeAvatar(name){return avatar(name,state.members.find(m=>m.name===name)?.avatarColor,'mini');}
+const isLate=t=>t.dueDate&&t.dueDate<isoDate(new Date());
+const repeats=t=>t.recurrenceType&&t.recurrenceType!=='NONE';
+function taskCard(t){return `<article class="task-card" draggable="true" tabindex="0" role="button" data-task="${t.id}"><b class="task-card-title">${escapeHtml(t.title)}${repeats(t)?` <span title="Repeats">${icon('repeat')}</span>`:''}</b>${t.description?`<p class="task-card-desc">${escapeHtml(t.description)}</p>`:''}<div class="task-card-footer">${priorityTag(t.priority)}${t.dueDate?`<span class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</span>`:''}${assigneeAvatar(t.assignee)}</div></article>`;}
+function renderList(tasks){
+  $('#listRoot').innerHTML=`<table class="data-table"><thead><tr><th>Task</th><th>Group</th><th>Priority</th><th>Assignee</th><th>Due date</th></tr></thead><tbody>${tasks.map(t=>`<tr data-task="${t.id}" data-row tabindex="0"><td><b>${escapeHtml(t.title)}</b></td><td>${escapeHtml(state.columns.find(c=>c.id===t.columnId)?.name||'–')}</td><td>${priorityTag(t.priority)}</td><td>${escapeHtml(t.assignee||'Unassigned')}</td><td class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</td></tr>`).join('')||'<tr><td colspan="5" class="table-empty">No matching tasks.</td></tr>'}</tbody></table>`;
+  $$('#listRoot [data-task]').forEach(row=>row.onclick=()=>openTask(Number(row.dataset.task)));
+}
+async function moveTask(id,columnId,position){return attempt(async()=>{await api(`/tasks/${id}/move`,'POST',{columnId,position});await refreshBoard();});}
+async function moveColumn(id,to){return attempt(async()=>{
+  const next=[...state.columns],from=next.findIndex(c=>c.id===id);if(from<0||to<0||to>=next.length||from===to)return;
+  next.splice(to,0,next.splice(from,1)[0]);
+  for(let i=0;i<next.length;i++)await api(`/columns/${next[i].id}`,'PATCH',{position:i});
+  await refreshBoard();
+});}
 function bindBoardEvents(){
- $$('[data-task]').forEach(card=>{
-  card.addEventListener('click',()=>{if(!card.classList.contains('just-dropped'))openTask(Number(card.dataset.task));});
-  card.addEventListener('dragstart',e=>{state.dragged=Number(card.dataset.task);card.classList.add('dragging');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(state.dragged));});
-  card.addEventListener('dragend',()=>{state.dragged=null;card.classList.remove('dragging');$$('.task-card').forEach(x=>x.classList.remove('drop-before','drop-after'));});
-  card.addEventListener('dragover',e=>{if(!state.dragged||state.dragged===Number(card.dataset.task))return;e.preventDefault();const r=card.getBoundingClientRect();card.classList.toggle('drop-before',e.clientY<r.top+r.height/2);card.classList.toggle('drop-after',e.clientY>=r.top+r.height/2);});
-  card.addEventListener('dragleave',()=>card.classList.remove('drop-before','drop-after'));
-  card.addEventListener('drop',async e=>{e.preventDefault();e.stopPropagation();const dragged=state.dragged;if(!dragged||dragged===Number(card.dataset.task))return;const target=Number(card.dataset.task);const colId=Number(card.closest('[data-drop]').dataset.drop);const list=card.closest('[data-drop]');const cards=[...list.querySelectorAll('[data-task]')].filter(x=>Number(x.dataset.task)!==dragged);let index=cards.findIndex(x=>Number(x.dataset.task)===target);if(e.clientY>=card.getBoundingClientRect().top+card.getBoundingClientRect().height/2)index++;try{await api(`/tasks/${dragged}/move`,'POST',{columnId:colId,position:index});await refreshBoard();}catch(err){toast(err.message,'error');}});
- });
- $$('[data-drop]').forEach(list=>{
-  list.addEventListener('dragover',e=>{e.preventDefault();list.classList.add('drop-active');});
-  list.addEventListener('dragleave',e=>{if(!list.contains(e.relatedTarget))list.classList.remove('drop-active');});
-  list.addEventListener('drop',async e=>{if(e.target.closest('[data-task]'))return;e.preventDefault();list.classList.remove('drop-active');if(!state.dragged)return;const colId=Number(list.dataset.drop);const position=list.querySelectorAll('[data-task]').length;try{await api(`/tasks/${state.dragged}/move`,'POST',{columnId:colId,position});await refreshBoard();}catch(err){toast(err.message,'error');}});
- });
- $$('[data-add-task]').forEach(b=>b.onclick=()=>openTaskForm(null,Number(b.dataset.addTask)));
- $$('[data-column-menu]').forEach(b=>b.onclick=()=>openColumnMenu(Number(b.dataset.columnMenu)));
- let draggedColumn=null;
- $$('[data-column-drag]').forEach(head=>{
-  head.addEventListener('dragstart',e=>{draggedColumn=Number(head.dataset.columnDrag);e.dataTransfer.setData('text/plain',String(draggedColumn));e.dataTransfer.effectAllowed='move';});
-  head.addEventListener('dragend',()=>{draggedColumn=null;$$('.column').forEach(c=>c.classList.remove('column-reorder-target'));});
- });
- $$('.column').forEach(target=>{
-  target.addEventListener('dragover',e=>{if(!draggedColumn||draggedColumn===Number(target.dataset.col))return;e.preventDefault();target.classList.add('column-reorder-target');});
-  target.addEventListener('dragleave',()=>target.classList.remove('column-reorder-target'));
-  target.addEventListener('drop',async e=>{if(!draggedColumn||draggedColumn===Number(target.dataset.col))return;e.preventDefault();e.stopPropagation();const from=state.columns.findIndex(c=>c.id===draggedColumn);const to=state.columns.findIndex(c=>c.id===Number(target.dataset.col));if(from<0||to<0)return;const next=[...state.columns];const [moved]=next.splice(from,1);const insert=from<to?to:to;next.splice(insert,0,moved);try{for(let i=0;i<next.length;i++)await api(`/columns/${next[i].id}`,'PATCH',{position:i});await refreshBoard();toast('Groups reordered.');}catch(err){toast(err.message,'error');}finally{draggedColumn=null;}});
- });
+  const clear=card=>card.classList.remove('drop-before','drop-after');
+  const lowerHalf=(e,card)=>{const r=card.getBoundingClientRect();return e.clientY>=r.top+r.height/2;};
+  $$('.task-card').forEach(card=>{
+    const id=Number(card.dataset.task);
+    card.onclick=()=>openTask(id);
+    card.ondragstart=e=>{state.dragged=id;card.classList.add('dragging');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(id));};
+    card.ondragend=()=>{state.dragged=null;card.classList.remove('dragging');$$('.task-card').forEach(clear);};
+    card.ondragover=e=>{if(!state.dragged||state.dragged===id)return;e.preventDefault();const after=lowerHalf(e,card);card.classList.toggle('drop-after',after);card.classList.toggle('drop-before',!after);};
+    card.ondragleave=()=>clear(card);
+    card.ondrop=e=>{e.preventDefault();e.stopPropagation();if(!state.dragged||state.dragged===id)return;
+      const list=card.closest('[data-drop]'),others=[...list.querySelectorAll('[data-task]')].filter(x=>Number(x.dataset.task)!==state.dragged);
+      moveTask(state.dragged,Number(list.dataset.drop),others.indexOf(card)+(lowerHalf(e,card)?1:0));};
+  });
+  $$('[data-drop]').forEach(list=>{
+    list.ondragover=e=>{if(!state.dragged)return;e.preventDefault();list.classList.add('drop-active');};
+    list.ondragleave=e=>{if(!list.contains(e.relatedTarget))list.classList.remove('drop-active');};
+    list.ondrop=e=>{list.classList.remove('drop-active');if(!state.dragged)return;e.preventDefault();moveTask(state.dragged,Number(list.dataset.drop),list.querySelectorAll('[data-task]').length);};
+  });
+  $$('[data-add-task]').forEach(b=>b.onclick=()=>openTaskForm(Number(b.dataset.addTask)));
+  $$('[data-column-menu]').forEach(b=>b.onclick=()=>openColumnMenu(Number(b.dataset.columnMenu)));
+  let dragged=null;
+  $$('[data-column-drag]').forEach(head=>{
+    head.ondragstart=e=>{dragged=Number(head.dataset.columnDrag);e.dataTransfer.setData('text/plain',String(dragged));e.dataTransfer.effectAllowed='move';};
+    head.ondragend=()=>{dragged=null;$$('.column').forEach(c=>c.classList.remove('column-reorder-target'));};
+  });
+  $$('.column').forEach(target=>{
+    const id=Number(target.dataset.col);
+    target.ondragover=e=>{if(!dragged||dragged===id)return;e.preventDefault();target.classList.add('column-reorder-target');};
+    target.ondragleave=()=>target.classList.remove('column-reorder-target');
+    target.addEventListener('drop',e=>{if(!dragged||dragged===id)return;e.preventDefault();moveColumn(dragged,state.columns.findIndex(c=>c.id===id));});
+  });
 }
-function openColumnMenu(id){const col=state.columns.find(c=>c.id===id);if(!col)return;showModal('Group settings','BOARD ORGANIZATION',`<form id="columnForm" class="modal-form"><label>Group name<input name="name" value="${escapeHtml(col.name)}" required></label><div class="modal-footer"><button type="button" class="btn btn-secondary" id="deleteColumn">Delete group</button><button class="btn btn-primary" type="submit">Save group</button></div></form>`);$('#columnForm').onsubmit=async e=>{e.preventDefault();try{await api(`/columns/${id}`,'PATCH',{name:new FormData(e.target).get('name')});closeModal();await refreshBoard();toast('Group updated.');}catch(err){toast(err.message,'error');}};$('#deleteColumn').onclick=async()=>{if(!confirm('Delete this group? It must be empty.'))return;try{await api(`/columns/${id}`,'DELETE');closeModal();await refreshBoard();toast('Group deleted.');}catch(err){toast(err.message,'error');}};}
-function openBoardForm(){showModal('Create a board','NEW PROJECT SPACE',`<form id="boardForm" class="modal-form"><label>Board name<input name="name" placeholder="e.g. Website redesign" required maxlength="100"></label><label>Description<textarea name="description" placeholder="What is this board for?"></textarea></label><div class="modal-footer"><button type="button" class="btn btn-secondary" id="cancelModal">Cancel</button><button class="btn btn-primary">Create board</button></div></form>`);$('#cancelModal').onclick=closeModal;$('#boardForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{const b=await api('/boards','POST',{name:f.get('name'),description:f.get('description')});state.boardId=b.id;closeModal();await loadBoards();await refreshBoard();showView('board');toast('Board created.');}catch(err){toast(err.message,'error');}};}
-async function openTaskForm(existing, columnId){const task=existing||{};const memberOptions=state.members.map(m=>`<option value="${escapeHtml(m.name)}" ${task.assignee===m.name?'selected':''}>${escapeHtml(m.name)}</option>`).join('');showModal(existing?'Edit task':'New task','TASK DETAILS',`<form id="taskForm" class="modal-form"><label>Task name<input name="title" value="${escapeHtml(task.title||'')}" placeholder="What needs to get done?" required maxlength="240"></label><label>Description<textarea name="description" placeholder="Add details, context, or acceptance criteria…">${escapeHtml(task.description||'')}</textarea></label><div class="form-two"><label>Priority<select name="priority">${['LOW','MEDIUM','HIGH','URGENT'].map(v=>`<option ${task.priority===v?'selected':''}>${v}</option>`).join('')}</select></label><label>Assignee<select name="assignee"><option value="Unassigned">Unassigned</option>${memberOptions}${task.assignee&&!state.members.some(m=>m.name===task.assignee)?`<option selected>${escapeHtml(task.assignee)}</option>`:''}</select></label></div><div class="form-two"><label>Group<select name="columnId">${state.columns.map(c=>`<option value="${c.id}" ${(task.columnId??columnId)===c.id?'selected':''}>${escapeHtml(c.name)}</option>`).join('')}</select></label><label>Due date<input type="date" name="dueDate" value="${task.dueDate||''}"></label></div><section class="recurrence-box"><div class="recurrence-heading"><div><b>Repeat this task</b><small>Create the next occurrence when this one is completed.</small></div><span>↻</span></div><div class="form-two"><label>Repeat<select name="recurrenceType"><option value="NONE" ${!task.recurrenceType||task.recurrenceType==='NONE'?'selected':''}>Does not repeat</option>${[['DAILY','Daily'],['WEEKLY','Weekly'],['MONTHLY','Monthly'],['YEARLY','Yearly']].map(([v,l])=>`<option value="${v}" ${task.recurrenceType===v?'selected':''}>${l}</option>`).join('')}</select></label><label>Every<input type="number" name="recurrenceInterval" min="1" max="365" value="${task.recurrenceInterval||1}"></label></div><div class="form-two"><label>Repeat until (optional)<input type="date" name="recurrenceEndDate" value="${task.recurrenceEndDate||''}"></label><label class="checkbox-field"><input type="checkbox" name="reminderEnabled" ${task.reminderEnabled!==false?'checked':''}> Remind me 1 day before</label></div><p class="fine-print">The next task is created when this task moves to a Done/Completed/Closed group. A reminder is saved in ForgeBoard and emailed when SMTP is configured.</p></section><div class="modal-footer"><button type="button" class="btn btn-secondary" id="cancelModal">Cancel</button>${existing?'<button type="button" class="btn btn-secondary" id="deleteTask">Delete task</button>':''}<button class="btn btn-primary">${existing?'Save changes':'Create task'}</button></div></form>`);$('#cancelModal').onclick=closeModal;$('#taskForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const body={title:f.get('title'),description:f.get('description'),priority:f.get('priority'),assignee:f.get('assignee'),columnId:Number(f.get('columnId')),dueDate:f.get('dueDate'),recurrenceType:f.get('recurrenceType'),recurrenceInterval:Number(f.get('recurrenceInterval')||1),recurrenceEndDate:f.get('recurrenceEndDate'),reminderEnabled:f.get('reminderEnabled')==='on'};try{if(existing)await api(`/tasks/${existing.id}`,'PATCH',body);else await api(`/boards/${state.boardId}/tasks`,'POST',body);closeModal();await refreshBoard();toast(existing?'Task updated.':'Task created.');}catch(err){toast(err.message,'error');}};if(existing)$('#deleteTask').onclick=async()=>{if(!confirm('Delete this task and its comments/attachments?'))return;try{await api(`/tasks/${existing.id}`,'DELETE');closeModal();await refreshBoard();toast('Task deleted.');}catch(err){toast(err.message,'error');}};}
+function openColumnMenu(id){
+  const col=state.columns.find(c=>c.id===id);if(!col)return;
+  formModal('Edit group',`<label>Group name<input name="name" value="${escapeHtml(col.name)}" required autofocus></label>`,'Save group',async f=>{await api(`/columns/${id}`,'PATCH',f);toast('Group updated.');return refreshBoard;},'<button type="button" class="btn btn-danger left" data-cmd="dialog.delete" id="deleteColumn">Delete group</button>');
+  $('#deleteColumn').onclick=()=>attempt(async()=>{if(!await confirmAction(`Delete the group “${col.name}”? It must be empty.`))return;await api(`/columns/${id}`,'DELETE');closeModal();await refreshBoard();toast('Group deleted.');});
+}
+function openGroupForm(){if(!state.boardId)return toast('Create a board first.','error');formModal('Add a group','<label>Group name<input name="name" required autofocus placeholder="e.g. Waiting on client"></label>','Add group',async f=>{await api(`/boards/${state.boardId}/columns`,'POST',f);toast('Group added.');return refreshBoard;});}
+const boardFields=(b={})=>`<label>Board name<input name="name" value="${escapeHtml(b.name||'')}" placeholder="e.g. Website redesign" required maxlength="100" autofocus></label><label>Description<textarea name="description" placeholder="What is this board for?">${escapeHtml(b.description||'')}</textarea></label>`;
+function openBoardForm(){formModal('New board',boardFields(),'Create board',async f=>{state.boardId=(await api('/boards','POST',f)).id;toast('Board created.');return()=>showView('board');});}
+function editBoard(){const b=state.boards.find(x=>x.id===state.boardId);if(b)formModal('Edit board',boardFields(b),'Save board',async f=>{await api(`/boards/${b.id}`,'PATCH',f);toast('Board updated.');return refreshBoard;});}
+async function deleteBoard(){const b=state.boards.find(x=>x.id===state.boardId);if(!b||!await confirmAction(`Permanently delete “${b.name}” with all its tasks, comments and files?`))return;await attempt(async()=>{await api(`/boards/${b.id}`,'DELETE');state.boardId=null;await refreshBoard();toast('Board deleted.');});}
+$('#boardSelect').onchange=e=>{state.boardId=Number(e.target.value);refreshBoard();};
+$('#boardSearch').oninput=renderBoard;
+function setBoardView(view){state.boardView=view;$$('[data-board-view]').forEach(x=>{x.classList.toggle('selected',x.dataset.boardView===view);x.setAttribute('aria-pressed',x.dataset.boardView===view);});renderBoard();}
+$$('[data-board-view]').forEach(b=>b.onclick=()=>setBoardView(b.dataset.boardView));
 
-async function openTask(id){state.taskId=id;try{const [task,comments,items,files]=await Promise.all([api(`/tasks/${id}`),api(`/tasks/${id}/comments`),api(`/tasks/${id}/checklist`),api(`/tasks/${id}/attachments`)]);let canEdit=true;state.locks=[];for(const field of ['title','description']){try{await api(`/tasks/${id}/locks`,'POST',{field});state.locks.push(field);}catch(e){canEdit=false;}}
-showModal(task.title,'TASK DETAILS',`<form id="detailForm" class="modal-form"><label>Task name<input name="title" value="${escapeHtml(task.title)}" ${canEdit?'':'disabled'} required></label><label>Description<textarea class="task-detail-desc" name="description" ${canEdit?'':'disabled'}>${escapeHtml(task.description||'')}</textarea></label>${!canEdit?'<div class="notice-card"><span class="notice-icon">⌁</span><div><b>Someone else is editing this task.</b><p>Title and description are temporarily read-only. Other fields can still be reviewed.</p></div></div>':''}<div class="detail-grid"><label>Priority<select name="priority">${['LOW','MEDIUM','HIGH','URGENT'].map(v=>`<option ${task.priority===v?'selected':''}>${v}</option>`).join('')}</select></label><label>Assignee<select name="assignee"><option>Unassigned</option>${state.members.map(m=>`<option ${task.assignee===m.name?'selected':''}>${escapeHtml(m.name)}</option>`).join('')}${task.assignee&&!state.members.some(m=>m.name===task.assignee)?`<option selected>${escapeHtml(task.assignee)}</option>`:''}</select></label><label>Due date<input type="date" name="dueDate" value="${task.dueDate||''}"></label><label>Group<select name="columnId">${state.columns.map(c=>`<option value="${c.id}" ${task.columnId===c.id?'selected':''}>${escapeHtml(c.name)}</option>`).join('')}</select></label></div><section class="recurrence-box"><div class="recurrence-heading"><div><b>Repeat this task</b><small>Next occurrence is created when completed.</small></div><span>↻</span></div><div class="form-two"><label>Repeat<select name="recurrenceType"><option value="NONE" ${!task.recurrenceType||task.recurrenceType==='NONE'?'selected':''}>Does not repeat</option>${[['DAILY','Daily'],['WEEKLY','Weekly'],['MONTHLY','Monthly'],['YEARLY','Yearly']].map(([v,l])=>`<option value="${v}" ${task.recurrenceType===v?'selected':''}>${l}</option>`).join('')}</select></label><label>Every<input type="number" name="recurrenceInterval" min="1" max="365" value="${task.recurrenceInterval||1}"></label></div><div class="form-two"><label>Repeat until<input type="date" name="recurrenceEndDate" value="${task.recurrenceEndDate||''}"></label><label class="checkbox-field"><input type="checkbox" name="reminderEnabled" ${task.reminderEnabled!==false?'checked':''}> Remind 1 day before</label></div><p class="fine-print">Reminder goes to the selected assignee when they are a workspace member; otherwise it goes to the task creator. Email needs SMTP setup.</p></section><div class="modal-footer"><button type="button" class="btn btn-secondary" id="detailClose">Close</button><button class="btn btn-primary">Save changes</button></div></form><div class="detail-section"><h3>Checklist</h3><div id="checklistRows">${renderChecklist(items)}</div><form id="checklistForm" class="inline-add"><input name="text" placeholder="Add a checklist item…" required><button class="btn btn-secondary btn-small">Add</button></form></div><div class="detail-section"><h3>Comments <span class="soft-count">${comments.length}</span></h3><div class="comment-list">${comments.map(c=>`<div class="comment-row"><b>${escapeHtml(c.authorName)}</b><small>${new Date(c.createdAt).toLocaleString()}</small><p>${escapeHtml(c.message)}</p></div>`).join('')||'<div class="empty-state">No comments yet.</div>'}</div><form id="commentForm" class="inline-add"><input name="message" placeholder="Write a comment…" required maxlength="4000"><button class="btn btn-primary btn-small">Send</button></form></div><div class="detail-section"><h3>Attachments</h3><div class="attachment-list">${files.map(f=>`<a class="attachment-link" href="/api/files/task/${f.id}">↧ ${escapeHtml(f.originalName)} · ${(f.size/1024/1024).toFixed(1)} MB</a>`).join('')||'<div class="empty-state">No files attached.</div>'}</div><form id="taskFileForm" class="inline-add"><input class="file-input" type="file" name="file" required><button class="btn btn-secondary btn-small">Upload</button></form><p class="fine-print">Up to 20 MB per file. Private workspace access only.</p></div>`);
-$('#detailClose').onclick=closeModal;$('#detailForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const body={title:f.get('title'),description:f.get('description'),priority:f.get('priority'),assignee:f.get('assignee'),dueDate:f.get('dueDate'),columnId:Number(f.get('columnId')),recurrenceType:f.get('recurrenceType'),recurrenceInterval:Number(f.get('recurrenceInterval')||1),recurrenceEndDate:f.get('recurrenceEndDate'),reminderEnabled:f.get('reminderEnabled')==='on',version:task.version};try{await api(`/tasks/${id}`,'PATCH',body);closeModal();await refreshBoard();toast('Task saved.');}catch(err){toast(err.message,'error');}};
-$('#checklistForm').onsubmit=async e=>{e.preventDefault();const text=new FormData(e.target).get('text');try{await api(`/tasks/${id}/checklist`,'POST',{text});await openTask(id);}catch(err){toast(err.message,'error');}};
-$('#checklistRows').querySelectorAll('[data-check]').forEach(c=>c.onchange=async()=>{try{await api(`/checklist/${c.dataset.check}`,'PATCH',{completed:c.checked});}catch(err){toast(err.message,'error');}});
-$('#commentForm').onsubmit=async e=>{e.preventDefault();const message=new FormData(e.target).get('message');try{await api(`/tasks/${id}/comments`,'POST',{message});await openTask(id);}catch(err){toast(err.message,'error');}};
-$('#taskFileForm').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);try{await api(`/tasks/${id}/attachments`,'POST',fd);await openTask(id);toast('File uploaded.');}catch(err){toast(err.message,'error');}};
-state.lockRenewal=setInterval(async()=>{for(const field of state.locks){try{await api(`/tasks/${id}/locks`,'POST',{field});}catch(e){toast('Your edit lock expired or was taken by another user.','error');}}},25000);
-}catch(e){toast(e.message,'error');}}
-function renderChecklist(items){return items.map(i=>`<label class="checklist-row ${i.completed?'done':''}"><input type="checkbox" data-check="${i.id}" ${i.completed?'checked':''}><span>${escapeHtml(i.text)}</span></label>`).join('')||'<div class="empty-state">Nothing on the checklist yet.</div>';}
-function releaseTaskLocks(){if(state.lockRenewal){clearInterval(state.lockRenewal);state.lockRenewal=null;}if(state.taskId&&state.locks.length){const id=state.taskId;state.locks.forEach(field=>api(`/tasks/${id}/locks/${field}`,'DELETE').catch(()=>{}));}state.locks=[];state.taskId=null;}
+// ---- Tasks
+const option=(value,label,chosen)=>`<option value="${escapeHtml(value)}" ${chosen?'selected':''}>${escapeHtml(label)}</option>`;
+function taskFields(t,locked=''){
+  const names=[...new Set(['Unassigned',...state.members.map(m=>m.name),t.assignee||'Unassigned'])];
+  return `<label>Task name<input name="title" value="${escapeHtml(t.title||'')}" placeholder="What needs to get done?" required maxlength="240" ${locked||'autofocus'}></label>
+  <label>Description<textarea name="description" placeholder="Details, context or acceptance criteria" ${locked}>${escapeHtml(t.description||'')}</textarea></label>
+  <div class="form-two"><label>Group<select name="columnId">${state.columns.map(c=>option(c.id,c.name,t.columnId===c.id)).join('')}</select></label><label>Priority<select name="priority">${PRIORITIES.map(p=>option(p,titleCase(p),(t.priority||'MEDIUM')===p)).join('')}</select></label></div>
+  <div class="form-two"><label>Assignee<select name="assignee">${names.map(n=>option(n,n,(t.assignee||'Unassigned')===n)).join('')}</select></label><label>Due date<input type="date" name="dueDate" value="${t.dueDate||''}"></label></div>
+  <details class="repeat-box" ${repeats(t)?'open':''}><summary>Repeat and reminder</summary>
+    <div class="form-two"><label>Repeat<select name="recurrenceType">${[['NONE','Does not repeat'],['DAILY','Daily'],['WEEKLY','Weekly'],['MONTHLY','Monthly'],['YEARLY','Yearly']].map(([v,l])=>option(v,l,(t.recurrenceType||'NONE')===v)).join('')}</select></label><label>Every<input type="number" name="recurrenceInterval" min="1" max="365" value="${t.recurrenceInterval||1}"></label></div>
+    <div class="form-two"><label>Repeat until<input type="date" name="recurrenceEndDate" value="${t.recurrenceEndDate||''}"></label></div>
+    <label class="check"><input type="checkbox" name="reminderEnabled" ${t.reminderEnabled!==false?'checked':''}> Remind the assignee one day before</label>
+    <p class="fine-print">The next task is created when this one moves to a Done, Completed or Closed group.</p></details>`;
+}
+const taskBody=f=>({...f,columnId:Number(f.columnId),recurrenceInterval:Number(f.recurrenceInterval||1),reminderEnabled:f.reminderEnabled==='on'});
+function openTaskForm(columnId){formModal('New task',taskFields({columnId}),'Create task',async f=>{const t=await api(`/boards/${state.boardId}/tasks`,'POST',taskBody(f));state.focusTask=t.id;toast('Task created.');return()=>showView('board');});}
+async function newTask(){
+  if(!state.boardId)return toast('Create a board first.','error');
+  const column=Number(document.activeElement?.closest?.('.column')?.dataset.col)||undefined;
+  if(state.view!=='board'||!state.columns.length)await showView('board');
+  if(!state.columns.length)return toast('Add a group to this board first.','error');
+  openTaskForm(column??state.columns[0].id);
+}
+async function deleteTask(id,title){if(!await confirmAction(`Delete “${title}” with its comments and files?`))return;await attempt(async()=>{await api(`/tasks/${id}`,'DELETE');if($('#modal').open)closeModal();await refreshBoard();toast('Task deleted.');});}
+async function openTask(id){return attempt(async()=>{
+  releaseTaskLocks();
+  const task=await api(`/tasks/${id}`);state.taskId=id;let locked='';
+  for(const field of ['title','description']){try{await api(`/tasks/${id}/locks`,'POST',{field});state.locks.push(field);}catch{locked='disabled';}}
+  showModal(task.title,`${locked?'<div class="alert info">Someone else is editing this task, so its name and description are read-only for now.</div>':''}
+  <form id="detailForm" class="form">${taskFields(task,locked)}<div class="modal-footer"><button type="button" class="btn btn-danger left" data-cmd="dialog.delete" id="deleteTask">Delete task</button><button type="button" class="btn btn-secondary" data-close>Close</button><button class="btn btn-primary" type="submit">Save task</button></div></form>
+  <div class="detail-section"><h3>Checklist</h3><div id="checklistRows"></div><form id="checklistForm" class="inline-add"><input name="text" placeholder="Add a checklist item" aria-label="New checklist item" required><button class="btn btn-secondary" type="submit">Add</button></form></div>
+  <div class="detail-section"><h3>Comments</h3><div id="commentRows"></div><form id="commentForm" class="inline-add"><input name="message" placeholder="Write a comment" aria-label="New comment" required maxlength="4000"><button class="btn btn-secondary" type="submit">Send</button></form></div>
+  <div class="detail-section"><h3>Files</h3><div id="fileRows"></div><form id="taskFileForm" class="inline-add"><input type="file" name="file" aria-label="File to attach" required><button class="btn btn-secondary" type="submit">Upload</button></form><p class="fine-print">Up to 20 MB each. Only people in this workspace can open them.</p></div>
+  <div class="detail-section"><h3>History</h3><div id="taskHistory"></div></div>`);
+  $('#deleteTask').onclick=()=>deleteTask(id,task.title);
+  onSubmit('#detailForm',async f=>{const body={...taskBody(f),version:task.version};if(locked){delete body.title;delete body.description;}await api(`/tasks/${id}`,'PATCH',body);state.focusTask=id;closeModal();await refreshBoard();toast('Task saved.');});
+  onSubmit('#checklistForm',async(f,form)=>{await api(`/tasks/${id}/checklist`,'POST',f);form.reset();await loadTaskActivity(id);});
+  onSubmit('#commentForm',async(f,form)=>{await api(`/tasks/${id}/comments`,'POST',f);form.reset();await loadTaskActivity(id);});
+  onSubmit('#taskFileForm',async(f,form)=>{await api(`/tasks/${id}/attachments`,'POST',new FormData(form));form.reset();await loadTaskActivity(id);toast('File uploaded.');});
+  state.lockRenewal=setInterval(async()=>{for(const field of state.locks){try{await api(`/tasks/${id}/locks`,'POST',{field});}catch{toast('Your edit lock expired or was taken by someone else.','error');}}},25000);
+  await loadTaskActivity(id);
+});}
+/** Reloads everything below the task form, so unsaved edits in the form are kept. */
+async function loadTaskActivity(id){
+  const [items,comments,files,lifecycle]=await Promise.all(['checklist','comments','attachments','history'].map(p=>api(`/tasks/${id}/${p}`)));
+  if(state.taskId!==id||!$('#checklistRows'))return;
+  $('#checklistRows').innerHTML=items.map(i=>`<label class="checklist-row ${i.completed?'done':''}"><input type="checkbox" data-check="${i.id}" ${i.completed?'checked':''}><span>${escapeHtml(i.text)}</span></label>`).join('');
+  $$('[data-check]').forEach(c=>c.onchange=()=>attempt(async()=>{await api(`/checklist/${c.dataset.check}`,'PATCH',{completed:c.checked});c.closest('label').classList.toggle('done',c.checked);}));
+  $('#commentRows').innerHTML=comments.map(c=>`<div class="comment-row"><b>${escapeHtml(c.authorName)}</b><small>${new Date(c.createdAt).toLocaleString()}</small><p>${escapeHtml(c.message)}</p></div>`).join('');
+  $('#fileRows').innerHTML=files.map(f=>`<a class="attachment-link" href="/api/files/task/${f.id}">${icon('download')}${escapeHtml(f.originalName)} (${(f.size/1048576).toFixed(1)} MB)</a>`).join('');
+  $('#taskHistory').innerHTML=renderLifecycle(lifecycle);decorateShortcuts($('#taskHistory'));
+}
+function releaseTaskLocks(){
+  clearInterval(state.lockRenewal);state.lockRenewal=null;
+  const id=state.taskId;if(id)state.locks.forEach(field=>api(`/tasks/${id}/locks/${field}`,'DELETE').catch(()=>{}));
+  state.locks=[];state.taskId=null;
+}
 
-function isoDate(date){const y=date.getFullYear(),m=String(date.getMonth()+1).padStart(2,'0'),d=String(date.getDate()).padStart(2,'0');return `${y}-${m}-${d}`;}
-async function loadCalendar(){
- try{
-  const month=state.calendarMonth;const first=new Date(month.getFullYear(),month.getMonth(),1);const gridStart=new Date(first);gridStart.setDate(first.getDate()-first.getDay());const gridEnd=new Date(gridStart);gridEnd.setDate(gridStart.getDate()+41);
-  const [items,boards]=await Promise.all([api(`/calendar?from=${isoDate(gridStart)}&to=${isoDate(gridEnd)}`),api('/boards')]);
+// ---- Calendar
+async function loadCalendar(){return attempt(async()=>{
+  const month=state.calendarMonth,start=new Date(month);start.setDate(1-month.getDay());
+  const day=i=>new Date(start.getFullYear(),start.getMonth(),start.getDate()+i);
+  const items=await api(`/calendar?from=${isoDate(start)}&to=${isoDate(day(41))}`);
   $('#calendarMonthTitle').textContent=month.toLocaleDateString(undefined,{month:'long',year:'numeric'});
-  const groups=new Map();items.forEach(t=>{if(!groups.has(t.dueDate))groups.set(t.dueDate,[]);groups.get(t.dueDate).push(t);});
-  const cells=[];for(let i=0;i<42;i++){const day=new Date(gridStart);day.setDate(gridStart.getDate()+i);const key=isoDate(day);const rows=groups.get(key)||[];cells.push(`<div class="calendar-day ${day.getMonth()!==month.getMonth()?'outside-month':''} ${key===isoDate(new Date())?'is-today':''}"><div class="calendar-day-head"><span>${day.getDate()}</span>${rows.length?`<small>${rows.length}</small>`:''}</div><div class="calendar-events">${rows.slice(0,3).map(t=>`<button class="calendar-event priority-${escapeHtml(t.priority)}" data-calendar-task="${t.id}" title="${escapeHtml(t.title)} · ${escapeHtml(boards.find(b=>b.id===t.boardId)?.name||'Board')}"><span>${escapeHtml(t.title)}</span>${t.recurrenceType&&t.recurrenceType!=='NONE'?'<i>↻</i>':''}</button>`).join('')}${rows.length>3?`<small class="calendar-more">+${rows.length-3} more</small>`:''}</div></div>`);}
-  $('#calendarGrid').innerHTML=cells.join('');$$('[data-calendar-task]').forEach(b=>b.onclick=async()=>{const id=Number(b.dataset.calendarTask);const item=items.find(t=>t.id===id);if(!item)return;state.boardId=item.boardId;showView('board');await refreshBoard();openTask(id);});
- }catch(e){toast(e.message,'error');}
+  const groups=Map.groupBy?Map.groupBy(items,t=>t.dueDate):items.reduce((m,t)=>m.set(t.dueDate,[...(m.get(t.dueDate)||[]),t]),new Map());
+  $('#calendarGrid').innerHTML=Array.from({length:42},(_,i)=>{const d=day(i),key=isoDate(d),rows=groups.get(key)||[];return `<div class="calendar-day ${d.getMonth()!==month.getMonth()?'outside-month':''} ${key===isoDate(new Date())?'is-today':''}"><div class="calendar-day-head">${d.getDate()}</div>${rows.slice(0,3).map(t=>`<button class="calendar-event" data-row data-open-task="${t.id}" data-board="${t.boardId}" title="${escapeHtml(t.title)}, ${titleCase(t.priority)} priority"><i class="dot p-${escapeHtml(t.priority)}"></i><span>${escapeHtml(t.title)}</span></button>`).join('')}${rows.length>3?`<span class="calendar-more">${rows.length-3} more</span>`:''}</div>`;}).join('');
+});}
+function moveCalendar(months){state.calendarMonth=months===0?startOfMonth():startOfMonth(months,state.calendarMonth);return loadCalendar();}
+
+// ---- Activity
+function updateLogDownloads(){const board=$('#historyBoard').value;['task','column'].forEach(by=>{$(`#download-${by}-logs`).href=`/api/history/export?by=${by}${board?'&boardId='+board:''}`;});}
+$('#historyBoard').onchange=updateLogDownloads;
+const historyIcon=action=>icon({TASK_CREATED:'plus',TASK_UPDATED:'edit',TASK_MOVED:'move',TASK_REORDERED:'move',TASK_DELETED:'trash',BOARD_DELETED:'trash',COLUMN_DELETED:'trash',COMMENT_ADDED:'comment',RECURRING_TASK_CREATED:'repeat',ATTACHMENT_ADDED:'download'}[action]||(action.startsWith('CHECKLIST')?'check':'board'));
+const historyItem=(e,extra='')=>`<article class="history-item" ${extra?'data-row tabindex="0"':''}>${historyIcon(e.action)}<div class="history-copy"><b>${escapeHtml(e.actorName)}</b> ${escapeHtml(e.description)}${renderChanges(e.changes)}<div><small>${new Date(e.createdAt).toLocaleString()}</small></div></div>${extra}</article>`;
+async function loadHistory(){return attempt(async()=>{
+  const picker=$('#historyBoard'),chosen=picker.value;picker.innerHTML='<option value="">All boards</option>'+state.boards.map(b=>option(b.id,b.name,String(b.id)===chosen)).join('');updateLogDownloads();
+  const items=await api('/history');
+  $('#historyTimeline').innerHTML=items.map(e=>historyItem(e,e.taskId?`<button class="text-link" data-primary data-task-history="${e.taskId}">Task history</button>`:'')).join('')||empty('No activity yet. Changes to tasks and comments will appear here.');
+  $$('[data-task-history]').forEach(b=>b.onclick=()=>attempt(async()=>{const l=await api(`/tasks/${b.dataset.taskHistory}/history`);showModal(l.title||'Deleted task',renderLifecycle(l));}));
+});}
+function formatDuration(seconds){const m=Math.floor(seconds/60),h=Math.floor(m/60),d=Math.floor(h/24);if(d)return d+'d'+(h%24?` ${h%24}h`:'');if(h)return h+'h'+(m%60?` ${m%60}m`:'');return m?m+'m':'under 1m';}
+function renderChanges(changes){return (changes||[]).length?`<ul class="change-list">${changes.map(c=>`<li><b>${escapeHtml(c.field)}:</b> ${c.oldValue?`<del>${escapeHtml(c.oldValue)}</del> to `:''}${c.newValue?`<ins>${escapeHtml(c.newValue)}</ins>`:'nothing'}</li>`).join('')}</ul>`:'';}
+function renderLifecycle(l){
+  const facts=[l.createdAt&&'Created '+new Date(l.createdAt).toLocaleString()+'.',l.completedAt&&'Completed '+new Date(l.completedAt).toLocaleString()+'.',l.deleted&&'This task has been deleted.'].filter(Boolean).join(' ');
+  return `<p class="fine-print">${escapeHtml(facts)}</p><div class="stage-track">${l.stages.map(s=>`<div class="stage-chip ${s.leftAt?'':'current'}"><b>${escapeHtml(s.group||'No group')}</b><small>${formatDuration(s.seconds)}${s.leftAt?'':' so far'}</small></div>`).join('')}</div>${l.stagesComplete?'':'<p class="fine-print">Time in each group is only known from when detailed history was added.</p>'}${[...l.events].reverse().map(e=>historyItem(e)).join('')||empty('No activity recorded for this task yet.')}<div class="modal-footer"><a class="btn btn-secondary" data-cmd="dialog.log" href="/api/tasks/${l.taskId}/history/export" download>${icon('download')}Download log (CSV)</a></div>`;
 }
-async function loadHistory(){try{const items=await api('/history');$('#historyTimeline').innerHTML=items.length?items.map(item=>`<article class="history-item"><span class="history-marker">${historyIcon(item.action)}</span><div class="history-copy"><div><b>${escapeHtml(item.actorName)}</b> <span>${escapeHtml(item.description)}</span></div><small>${new Date(item.createdAt).toLocaleString()}</small></div><span class="history-action">${escapeHtml(item.action.replaceAll('_',' ').toLowerCase())}</span></article>`).join(''):'<div class="empty-state">No activity has been recorded yet. Changes to tasks and comments will appear here.</div>';}catch(e){toast(e.message,'error');}}
-function historyIcon(action){return ({TASK_CREATED:'＋',TASK_UPDATED:'✎',TASK_MOVED:'↔',TASK_DELETED:'×',COMMENT_ADDED:'☷',CHECKLIST_ADDED:'✓',CHECKLIST_UPDATED:'✓',CHECKLIST_DELETED:'−',RECURRING_TASK_CREATED:'↻'})[action]||'•';}
-async function loadNotifications(){try{const result=await api('/notifications');state.notifications=result.items||[];state.unreadNotifications=result.unread||0;const badge=$('#notificationCount');badge.textContent=state.unreadNotifications>9?'9+':state.unreadNotifications;badge.classList.toggle('hidden',!state.unreadNotifications);}catch(e){console.warn('Notifications unavailable',e);}}
-async function openNotifications(){await loadNotifications();showModal('Notifications','YOUR WORKSPACE',`<div class="notification-list">${state.notifications.length?state.notifications.map(n=>`<article class="notification-row ${n.read?'':'unread'}"><span class="notification-symbol">${n.type==='TASK_DUE_TOMORROW'?'◷':'✦'}</span><div><b>${escapeHtml(n.title)}</b><p>${escapeHtml(n.message)}</p><small>${new Date(n.createdAt).toLocaleString()}</small></div>${n.read?'':`<button class="text-link" data-notification-read="${n.id}">Mark read</button>`}</article>`).join(''):'<div class="empty-state">You’re all caught up. New reminders will appear here.</div>'}</div><div class="modal-footer"><button class="btn btn-secondary" id="markAllNotifications">Mark all read</button><button class="btn btn-primary" id="closeNotifications">Done</button></div>`);$$('[data-notification-read]').forEach(b=>b.onclick=async()=>{try{await api(`/notifications/${b.dataset.notificationRead}/read`,'PATCH',{});await openNotifications();}catch(e){toast(e.message,'error');}});$('#markAllNotifications').onclick=async()=>{try{await api('/notifications/read-all','POST',{});await openNotifications();}catch(e){toast(e.message,'error');}};$('#closeNotifications').onclick=closeModal;}
-function showShortcutHelp(){showModal('Keyboard shortcuts','MOVE A LITTLE FASTER',`<div class="shortcut-list"><div><span>Open search</span><kbd>Ctrl / ⌘ + K</kbd></div><div><span>New task</span><kbd>N</kbd></div><div><span>Overview</span><kbd>O</kbd></div><div><span>Boards</span><kbd>B</kbd></div><div><span>Calendar</span><kbd>C</kbd></div><div><span>Activity history</span><kbd>H</kbd></div><div><span>Show this shortcut guide</span><kbd>?</kbd></div><div><span>Close dialog</span><kbd>Esc</kbd></div></div><p class="fine-print">Shortcuts are paused while you type in a field.</p><div class="modal-footer"><button class="btn btn-primary" id="closeShortcutHelp">Got it</button></div>`);$('#closeShortcutHelp').onclick=closeModal;}
 
-async function loadAnalytics(){try{const d=await api('/analytics');state.analytics=d;$('#analyticsTasks').textContent=d.tasks;$('#analyticsDone').textContent=d.completed;$('#analyticsOverdue').textContent=d.overdue;$('#analyticsRate').textContent=d.completionPercent+'%';renderBars('#priorityBars',d.priorities||{});renderBars('#workloadBars',d.workload||{});}catch(e){toast(e.message,'error');}}
-function renderBars(selector,data){const values=Object.entries(data);const max=Math.max(1,...values.map(x=>Number(x[1])));$(selector).innerHTML=values.length?values.map(([k,v])=>`<div class="bar-row"><span class="bar-label">${escapeHtml(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/max*100)}%"></div></div><span class="bar-value">${v}</span></div>`).join(''):'<div class="empty-state">No data yet.</div>';}
-async function loadMembers(){try{state.members=await api('/members');$('#memberCount').textContent=state.members.length+' members';$('#memberRows').innerHTML=state.members.map(m=>`<tr><td><div class="person-cell"><span class="mini-avatar">${escapeHtml(initials(m.name))}</span><span><b>${escapeHtml(m.name)}</b><small>${escapeHtml(m.email)}</small></span></div></td><td><span class="role-chip">${escapeHtml(m.role)}</span></td><td>${new Date(m.joinedAt).toLocaleDateString()}</td><td>${m.role==='OWNER'?'':`<button class="text-link" data-member-role="${m.id}">Change role</button> · <button class="text-link" data-remove-member="${m.id}">Remove</button>`}</td></tr>`).join('');$$('[data-member-role]').forEach(b=>b.onclick=()=>changeMemberRole(Number(b.dataset.memberRole)));$$('[data-remove-member]').forEach(b=>b.onclick=()=>removeMember(Number(b.dataset.removeMember)));}catch(e){toast(e.message,'error');}}
-function openMemberForm(){showModal('Add a workspace member','TEAM ACCESS',`<form id="memberForm" class="modal-form"><label>Full name<input name="name" required></label><label>Email address<input name="email" type="email" required></label><label>Initial password<input name="password" type="password" minlength="10" required><small class="fine-print">Share this password securely. The new member can change it in Settings.</small></label><label>Role<select name="role"><option value="MEMBER">Member</option><option value="MANAGER">Manager</option><option value="ADMIN">Admin</option></select></label><div class="modal-footer"><button type="button" class="btn btn-secondary" id="cancelModal">Cancel</button><button class="btn btn-primary">Create account</button></div></form>`);$('#cancelModal').onclick=closeModal;$('#memberForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/members','POST',Object.fromEntries(f.entries()));closeModal();await loadMembers();toast('Member account created.');}catch(err){toast(err.message,'error');}};}
-async function changeMemberRole(id){const role=prompt('Enter role: ADMIN, MANAGER, or MEMBER');if(!role)return;try{await api(`/members/${id}`,'PATCH',{role});await loadMembers();toast('Role updated.');}catch(e){toast(e.message,'error');}}
-async function removeMember(id){if(!confirm('Remove this person from the workspace?'))return;try{await api(`/members/${id}`,'DELETE');await loadMembers();toast('Member removed.');}catch(e){toast(e.message,'error');}}
-async function loadBilling(){try{const [b,payments]=await Promise.all([api('/billing'),api('/billing/payments')]);state.billing=b;$('#billingStatus').textContent=b.hasAccess?(b.status==='TRIAL'?'Trial workspace':'Subscription active'):'Access paused';$('#billingPlan').textContent=b.status==='ACTIVE'&&b.hasAccess?b.plan+' plan':'30-day workspace trial';$('#billingDetails').textContent=b.status==='TRIAL'?`Your trial ends on ${new Date(b.trialEndsAt).toLocaleDateString()}. Upgrade any time to keep working without interruption.`:`Your workspace plan is active. ${b.paidThrough?'Current period ends '+new Date(b.paidThrough).toLocaleDateString():''}`;$('#billingDays').textContent=b.status==='TRIAL'?b.daysRemaining:'✓';$('#billingDaysLabel').textContent=b.status==='TRIAL'?'days remaining':'active';$('#paymentHistoryRows').innerHTML=payments.length?`<table class=\"data-table\"><thead><tr><th>Plan</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>${payments.map(p=>`<tr><td>${escapeHtml(p.plan)}</td><td>₹${(p.amountPaise/100).toFixed(2)}</td><td>${escapeHtml(p.status)}</td><td>${new Date(p.createdAt).toLocaleDateString()}</td></tr>`).join('')}</tbody></table>`:'No subscription payments have been made yet.';}catch(e){toast(e.message,'error');}}
-async function checkout(plan){try{const order=await api('/billing/checkout','POST',{plan});const script=document.createElement('script');script.src='https://checkout.razorpay.com/v1/checkout.js';script.onload=()=>{const rzp=new Razorpay({key:order.keyId,amount:order.amount,currency:order.currency,name:order.name,description:order.description,order_id:order.orderId,handler:async response=>{try{await api('/billing/verify','POST',{orderId:response.razorpay_order_id,paymentId:response.razorpay_payment_id,signature:response.razorpay_signature});toast('Payment verified. Plan activated.');await loadBilling();}catch(e){toast(e.message,'error');}},modal:{ondismiss:()=>toast('Checkout closed.','error')},theme:{color:'#6b5ce7'}});rzp.open();};script.onerror=()=>toast('Could not load Razorpay checkout. Check your connection.','error');document.head.appendChild(script);}catch(e){toast(e.message,'error');}}
-async function loadTickets(){try{state.tickets=await api('/support');$('#ticketList').innerHTML=state.tickets.length?state.tickets.map(t=>`<div class="ticket-item"><span class="ticket-icon">⌁</span><span class="ticket-copy"><b>${escapeHtml(t.subject)}</b><small>${escapeHtml(t.category||'General')} · ${new Date(t.createdAt).toLocaleString()}</small><small>${escapeHtml(t.message)}</small></span><span class="ticket-status ${t.status}">${escapeHtml(t.status.replace('_',' '))}</span>${state.me.platformRole==='PLATFORM_OWNER'&&t.status!=='RESOLVED'?`<button class="text-link" data-resolve-ticket="${t.id}">Resolve</button>`:''}</div>`).join(''):'<div class="empty-state">No support requests yet.</div>';$$('[data-resolve-ticket]').forEach(b=>b.onclick=async()=>{try{await api(`/support/${b.dataset.resolveTicket}`,'PATCH',{status:'RESOLVED'});await loadTickets();toast('Request marked as resolved.');}catch(e){toast(e.message,'error');}});}catch(e){toast(e.message,'error');}}
-function openTicketForm(){showModal('Send a support request','FORGESOFT SUPPORT',`<form id="ticketForm" class="modal-form"><label>Subject<input name="subject" placeholder="Briefly describe the issue" required></label><label>Category<select name="category"><option>GENERAL</option><option>BUG</option><option>BILLING</option><option>ACCOUNT</option><option>FEATURE_REQUEST</option></select></label><label>What happened?<textarea name="message" placeholder="Include steps to reproduce or details that will help us understand…" required></textarea></label><div class="modal-footer"><button type="button" class="btn btn-secondary" id="cancelModal">Cancel</button><button class="btn btn-primary">Submit request</button></div></form>`);$('#cancelModal').onclick=closeModal;$('#ticketForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{const ticket=await api('/support','POST',Object.fromEntries(f.entries()));closeModal();await loadTickets();openTicketAttachments(ticket.id);}catch(err){toast(err.message,'error');}};}
-function openTicketAttachments(id){showModal('Attach supporting files','OPTIONAL ATTACHMENTS',`<p class="auth-lead">Your request has been saved. Add screenshots, PDFs, office documents, or videos (up to 20 MB each).</p><form id="supportFileForm" class="modal-form"><label>Choose file<input type="file" name="file" class="file-input" required></label><div id="supportUploaded" class="attachment-list"></div><div class="modal-footer"><button type="button" class="btn btn-secondary" id="doneSupport">Done</button><button class="btn btn-primary">Upload file</button></div></form>`);$('#doneSupport').onclick=closeModal;$('#supportFileForm').onsubmit=async e=>{e.preventDefault();try{await api(`/support/${id}/attachments`,'POST',new FormData(e.target));toast('Attachment uploaded.');e.target.reset();}catch(err){toast(err.message,'error');}};}
-async function loadProfile(){if(!state.me)state.me=await api('/me');$('#profileName').value=state.me.name;$('#profileEmail').value=state.me.email;}
-async function loadPlatform(){try{const [p,payments,workspaces,users]=await Promise.all([api('/platform/overview'),api('/platform/payments'),api('/platform/workspaces'),api('/platform/users')]);$('#platformUsers').textContent=p.users;$('#platformWorkspaces').textContent=p.workspaces;$('#platformTrials').textContent=p.trials;$('#platformTickets').textContent=p.openTickets;$('#platformWorkspaceRows').innerHTML=workspaces.length?workspaces.map(w=>`<tr><td><b>${escapeHtml(w.name)}</b><br><small>#${w.id}</small></td><td>${escapeHtml(w.ownerName)}<br><small>${escapeHtml(w.ownerEmail)}</small></td><td>${escapeHtml(w.plan)}</td><td><span class="role-chip">${escapeHtml(w.status)}${w.hasAccess?' · access on':' · access off'}</span></td><td>${new Date(w.trialEndsAt).toLocaleDateString()}</td></tr>`).join(''):'<tr><td colspan="5" class="table-empty">No workspaces.</td></tr>';$('#platformUserRows').innerHTML=users.length?users.map(u=>`<tr><td><b>${escapeHtml(u.name)}</b><br><small>${escapeHtml(u.email)}</small></td><td>${escapeHtml(u.platformRole)}</td><td>${new Date(u.createdAt).toLocaleDateString()}</td><td><span class="role-chip">${u.enabled?'Enabled':'Disabled'}</span></td><td>${u.platformRole==='PLATFORM_OWNER'?'Protected':`<button class="text-link" data-user-enabled="${u.id}" data-enabled="${u.enabled}">${u.enabled?'Disable':'Enable'}</button>`}</td></tr>`).join(''):'<tr><td colspan="5" class="table-empty">No user accounts.</td></tr>';$$('[data-user-enabled]').forEach(btn=>btn.onclick=async()=>{const next=btn.dataset.enabled!=='true';if(!confirm(`${next?'Enable':'Disable'} this account?`))return;try{await api(`/platform/users/${btn.dataset.userEnabled}`,'PATCH',{enabled:next});toast(`Account ${next?'enabled':'disabled'}.`);await loadPlatform();}catch(err){toast(err.message,'error');}});$('#platformPaymentRows').innerHTML=payments.length?payments.map(row=>`<tr><td>#${row.workspaceId}</td><td>${escapeHtml(row.plan)}</td><td>₹${(row.amountPaise/100).toFixed(2)}</td><td><span class=\"role-chip\">${escapeHtml(row.status)}</span></td><td>${new Date(row.createdAt).toLocaleDateString()}</td><td>${row.status==='PAID'?`<button class=\"text-link\" data-refund=\"${row.id}\">Refund</button>`:''}</td></tr>`).join(''):'<tr><td colspan=\"6\" class=\"table-empty\">No payment records.</td></tr>';$$('[data-refund]').forEach(btn=>btn.onclick=async()=>{if(!confirm('Submit a full refund to Razorpay for this captured payment? The workspace subscription will be suspended.'))return;try{await api(`/platform/payments/${btn.dataset.refund}/refund`,'POST',{});toast('Refund request accepted by Razorpay.');await loadPlatform();}catch(err){toast(err.message,'error');}});}catch(e){toast(e.message,'error');}}
-function setupRealtime(){const label=$('#liveStatus');if(!window.SockJS||!window.Stomp){if(label)label.innerHTML='<i></i> Offline';return;}try{const sock=new SockJS('/ws');state.stomp=Stomp.over(sock);state.stomp.debug=()=>{};state.stomp.connect({},()=>{if(label)label.innerHTML='<i></i> Live updates';subscribeWorkspace();subscribeBoard();},()=>{if(label)label.innerHTML='<i></i> Reconnecting';});sock.onclose=()=>{if(label)label.innerHTML='<i></i> Offline';};}catch(e){if(label)label.innerHTML='<i></i> Offline';console.warn('Realtime connection unavailable',e);}}
-function subscribeWorkspace(){if(!state.stomp?.connected||!state.me?.workspace?.id)return;if(state.workspaceSubscription){state.workspaceSubscription.unsubscribe();state.workspaceSubscription=null;}state.workspaceSubscription=state.stomp.subscribe(`/topic/workspaces/${state.me.workspace.id}`,async()=>{await loadBoards();await loadOverview();if(state.view==='board')await refreshBoard();});}
-function subscribeBoard(){if(!state.stomp?.connected||!state.boardId)return;if(state.subscription){state.subscription.unsubscribe();state.subscription=null;}state.subscription=state.stomp.subscribe(`/topic/boards/${state.boardId}`,()=>{if(state.view==='board')refreshBoard();if(state.view==='overview')loadOverview();});}
-// Navigation and top-level controls.
-$$('[data-view]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
-$('#menuToggle').onclick=openSidebar;$('#closeSidebar').onclick=closeSidebar;$('#mobileScrim').onclick=closeSidebar;$('#themeToggle').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('forgeboard-theme',document.body.classList.contains('dark')?'dark':'light');};if(localStorage.getItem('forgeboard-theme')==='dark')document.body.classList.add('dark');
-$('#profileShortcut').onclick=()=>showView('settings');$('#workspaceSwitch').onclick=()=>toast('This account is connected to one workspace. Multi-workspace switching is coming later.','error');
-$('#newBoard').onclick=openBoardForm;$('#overviewNewBoard').onclick=openBoardForm;$('#addColumn').onclick=async()=>{const name=prompt('Name this group');if(!name?.trim())return;try{await api(`/boards/${state.boardId}/columns`,'POST',{name:name.trim()});await refreshBoard();toast('Group added.');}catch(e){toast(e.message,'error');}};
-$('#boardSelect').onchange=async e=>{state.boardId=Number(e.target.value);await refreshBoard();};$('#renameBoard').onclick=()=>{const b=state.boards.find(x=>x.id===state.boardId);if(!b)return;showModal('Rename board','BOARD SETTINGS',`<form class="modal-form" id="renameBoardForm"><label>Board name<input name="name" value="${escapeHtml(b.name)}" required></label><label>Description<textarea name="description">${escapeHtml(b.description||'')}</textarea></label><div class="modal-footer"><button type="button" id="cancelModal" class="btn btn-secondary">Cancel</button><button class="btn btn-primary">Save changes</button></div></form>`);$('#cancelModal').onclick=closeModal;$('#renameBoardForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api(`/boards/${b.id}`,'PATCH',{name:f.get('name'),description:f.get('description')});closeModal();await refreshBoard();await loadOverview();toast('Board updated.');}catch(err){toast(err.message,'error');}};};
-$('#deleteBoard').onclick=async()=>{if(!confirm('Permanently delete this board, its tasks, comments, and uploaded files?'))return;try{await api(`/boards/${state.boardId}`,'DELETE');state.boardId=null;await loadBoards();await refreshBoard();await loadOverview();toast('Board deleted.');}catch(e){toast(e.message,'error');}};
-$('#addTaskBoard').onclick=()=>openTaskForm(null,state.columns[0]?.id);$('#quickCreateTask').onclick=async()=>{if(!state.boardId){await loadBoards();}showView('board');openTaskForm(null,state.columns[0]?.id);};
-$('#boardSearch').oninput=renderBoard;$$('[data-board-view]').forEach(b=>b.onclick=()=>{state.boardView=b.dataset.boardView;$$('[data-board-view]').forEach(x=>x.classList.toggle('selected',x===b));renderBoard();});
-$('#addMemberBtn').onclick=openMemberForm;$('#newTicketBtn').onclick=openTicketForm;$$('[data-plan]').forEach(b=>b.onclick=()=>checkout(b.dataset.plan));
-$('#profileForm').onsubmit=async e=>{e.preventDefault();try{state.me=await api('/me','PATCH',{name:$('#profileName').value});$('#sidebarName').textContent=state.me.name;$('#sidebarAvatar').textContent=initials(state.me.name);$('#profileShortcut').textContent=initials(state.me.name);toast('Profile saved.');}catch(err){toast(err.message,'error');}};
-$('#passwordForm').onsubmit=async e=>{e.preventDefault();try{await api('/me/password','POST',Object.fromEntries(new FormData(e.target).entries()));e.target.reset();toast('Password changed.');}catch(err){toast(err.message,'error');}};
-$('#globalSearch').addEventListener('input',e=>{if(e.target.value.trim()){showView('board');$('#boardSearch').value=e.target.value;renderBoard();}else{$('#boardSearch').value='';renderBoard();}});
+// ---- Notifications
+async function loadNotifications(){
+  try{const r=await api('/notifications');state.notifications=r.items;const badge=$('#notificationCount');badge.textContent=r.unread>9?'9+':r.unread;badge.classList.toggle('hidden',!r.unread);}
+  catch(e){console.warn('Notifications unavailable',e);}
+}
+async function openNotifications(){
+  await loadNotifications();
+  showModal('Notifications',`<div class="row-list">${state.notifications.map(n=>`<article class="row ${n.read?'':'unread'}" data-row tabindex="0"><div class="row-main"><b>${escapeHtml(n.title)}</b><p>${escapeHtml(n.message)}</p><small>${new Date(n.createdAt).toLocaleString()}</small></div>${n.taskId&&n.type!=='TASK_DELETED'?`<button class="text-link" data-primary data-notification-task="${n.taskId}" data-id="${n.id}">Open task</button>`:''}${n.read?'':`<button class="text-link" data-read="${n.id}" data-danger>Mark read</button>`}</article>`).join('')||empty('You’re all caught up.')}</div><div class="modal-footer"><button class="btn btn-secondary" data-cmd="dialog.readAll">Mark all read</button></div>`);
+  const read=id=>api(`/notifications/${id}/read`,'PATCH',{});
+  $$('[data-read]').forEach(b=>b.onclick=()=>attempt(async()=>{await read(b.dataset.read);await openNotifications();}));
+  $$('[data-notification-task]').forEach(b=>b.onclick=()=>attempt(async()=>{await read(b.dataset.id);closeModal();loadNotifications();await openTaskAnywhere(Number(b.dataset.notificationTask));}));
+}
+async function readAllNotifications(){return attempt(async()=>{await api('/notifications/read-all','POST',{});await openNotifications();});}
+setInterval(loadNotifications,60000);
 
-$('#calendarPrev')?.addEventListener('click',()=>{state.calendarMonth=new Date(state.calendarMonth.getFullYear(),state.calendarMonth.getMonth()-1,1);loadCalendar();});
-$('#calendarNext')?.addEventListener('click',()=>{state.calendarMonth=new Date(state.calendarMonth.getFullYear(),state.calendarMonth.getMonth()+1,1);loadCalendar();});
-$('#calendarToday')?.addEventListener('click',()=>{state.calendarMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1);loadCalendar();});
-$('#calendarNewTask')?.addEventListener('click',async()=>{if(!state.boardId)await loadBoards();if(!state.boardId){toast('Create a board before adding tasks.','error');return;}showView('board');await refreshBoard();openTaskForm(null,state.columns[0]?.id);});
-$('#refreshHistory')?.addEventListener('click',loadHistory);
-$('#notificationButton')?.addEventListener('click',openNotifications);
-$('#shortcutsButton')?.addEventListener('click',showShortcutHelp);
-setInterval(loadNotifications,120000);
-document.addEventListener('keydown',e=>{const typing=e.target.closest('input,textarea,select,[contenteditable="true"]');if(typing||$('#modalBackdrop')?.classList.contains('open'))return;const key=e.key.toLowerCase();if(e.key==='?'|| (e.shiftKey&&e.key==='/')){e.preventDefault();showShortcutHelp();return;}if(e.ctrlKey||e.metaKey||e.altKey)return;if(key==='o'){showView('overview');}else if(key==='b'){showView('board');}else if(key==='c'){showView('calendar');}else if(key==='h'){showView('history');}else if(key==='n'){e.preventDefault();(async()=>{if(!state.boardId)await loadBoards();if(!state.boardId){toast('Create a board first.','error');return;}showView('board');await refreshBoard();openTaskForm(null,state.columns[0]?.id);})();}else if(key==='/'){$('#globalSearch').focus();}});
+// ---- Analytics, people
+async function loadAnalytics(){return attempt(async()=>{const d=await api('/analytics');$('#analyticsTasks').textContent=d.tasks;$('#analyticsDone').textContent=d.completed;$('#analyticsOverdue').textContent=d.overdue;$('#analyticsRate').textContent=d.completionPercent+'%';renderBars('#priorityBars',Object.entries(d.priorities).map(([k,v])=>[titleCase(k),v]));renderBars('#workloadBars',Object.entries(d.workload).sort((a,b)=>b[1]-a[1]));});}
+function renderBars(selector,rows){const max=Math.max(1,...rows.map(r=>r[1]));$(selector).innerHTML=rows.map(([k,v])=>`<div class="bar-row"><span class="bar-label" title="${escapeHtml(k)}">${escapeHtml(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${v/max*100}%"></div></div><span class="bar-value">${v}</span></div>`).join('')||empty('No tasks yet.');}
+async function loadMembers(){return attempt(async()=>{
+  state.members=await api('/members');$('#memberCount').textContent=state.members.length+(state.members.length===1?' person':' people');
+  $('#memberRows').innerHTML=state.members.map(m=>`<tr data-row tabindex="0"><td><div class="person-cell">${avatar(m.name,m.avatarColor)}<span><b>${escapeHtml(m.name)}</b><small>${escapeHtml([m.jobTitle,m.email].filter(Boolean).join(', '))}</small></span></div></td><td><span class="chip">${titleCase(escapeHtml(m.role))}</span></td><td>${new Date(m.joinedAt).toLocaleDateString()}</td><td>${m.role==='OWNER'||!isAdmin()?'':`<button class="text-link" data-primary data-member-role="${m.id}">Change role</button> <button class="text-link danger" data-danger data-remove-member="${m.id}">Remove</button>`}</td></tr>`).join('');
+  const member=id=>state.members.find(m=>m.id===Number(id));
+  $$('[data-member-role]').forEach(b=>b.onclick=()=>{const m=member(b.dataset.memberRole);formModal(`Change role for ${m.name}`,`<label>Role<select name="role" autofocus>${roleOptions(m.role)}</select></label>`,'Save role',async f=>{await api(`/members/${m.id}`,'PATCH',f);toast('Role updated.');return loadMembers;});});
+  $$('[data-remove-member]').forEach(b=>b.onclick=async()=>{const m=member(b.dataset.removeMember);if(await confirmAction(`Remove ${m.name} from this workspace?`,'Remove'))attempt(async()=>{await api(`/members/${m.id}`,'DELETE');await loadMembers();toast('Person removed.');});});
+});}
+const roleOptions=chosen=>['MEMBER','MANAGER','ADMIN'].map(r=>option(r,titleCase(r),r===chosen)).join('');
+function openMemberForm(){formModal('Add a person',`<div class="form-two"><label>Full name<input name="name" required minlength="2" autofocus></label><label>Role<select name="role">${roleOptions('MEMBER')}</select></label></div><label>Email address<input name="email" type="email" required></label><label>First password<input name="password" type="password" minlength="10" required autocomplete="new-password"><small>At least 10 characters. Share it with them privately; they can change it from their profile.</small></label>`,'Add person',async f=>{await api('/members','POST',f);toast('Person added.');return()=>showView('team');});}
 
-bootstrap();
+// ---- Billing, support
+const money=paise=>'₹'+(paise/100).toFixed(2);
+async function loadBilling(){return attempt(async()=>{
+  const [b,payments]=await Promise.all([api('/billing'),api('/billing/payments')]);const trial=b.status==='TRIAL';
+  $('#billingStatus').textContent=b.hasAccess?(trial?'Trial':'Active'):'Access paused';$('#billingPlan').textContent=trial?'30-day trial':titleCase(b.plan)+' plan';
+  $('#billingDetails').textContent=trial?`Your trial ends on ${new Date(b.trialEndsAt).toLocaleDateString()}. Choose a plan to keep editing after that.`:b.paidThrough?'Paid until '+new Date(b.paidThrough).toLocaleDateString()+'.':'';
+  $('#billingDays').textContent=trial?b.daysRemaining:'';$('#billingDaysLabel').textContent=trial?'days left':'';
+  $('#paymentHistoryRows').innerHTML=payments.length?`<div class="table-scroll"><table class="data-table"><thead><tr><th>Plan</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>${payments.map(p=>`<tr><td>${titleCase(escapeHtml(p.plan))}</td><td>${money(p.amountPaise)}</td><td>${titleCase(escapeHtml(p.status))}</td><td>${new Date(p.createdAt).toLocaleDateString()}</td></tr>`).join('')}</tbody></table></div>`:empty('No payments yet.');
+});}
+async function checkout(plan){return attempt(async()=>{
+  const order=await api('/billing/checkout','POST',{plan});
+  await new Promise((ok,fail)=>{const s=document.createElement('script');s.src='https://checkout.razorpay.com/v1/checkout.js';s.onload=ok;s.onerror=()=>fail(new Error('Could not load Razorpay checkout. Check your connection.'));document.head.append(s);});
+  new Razorpay({key:order.keyId,amount:order.amount,currency:order.currency,name:order.name,description:order.description,order_id:order.orderId,theme:{color:'#0d6b5f'},modal:{ondismiss:()=>toast('Checkout closed.','error')},
+    handler:r=>attempt(async()=>{await api('/billing/verify','POST',{orderId:r.razorpay_order_id,paymentId:r.razorpay_payment_id,signature:r.razorpay_signature});toast('Payment verified. Your plan is active.');await loadBilling();})}).open();
+});}
+async function loadTickets(){return attempt(async()=>{
+  state.tickets=await api('/support');const owner=state.me.platformRole==='PLATFORM_OWNER';
+  $('#ticketList').innerHTML=state.tickets.map(t=>`<article class="row" data-row tabindex="0"><div class="row-main"><b>${escapeHtml(t.subject)}</b><p>${escapeHtml(t.message)}</p><small>${titleCase(escapeHtml(t.category||'General'))}, ${new Date(t.createdAt).toLocaleString()}</small></div><span class="chip ${t.status==='RESOLVED'?'good':''}">${titleCase(escapeHtml(t.status))}</span>${owner&&t.status!=='RESOLVED'?`<button class="text-link" data-primary data-resolve-ticket="${t.id}">Resolve</button>`:''}</article>`).join('')||empty('No requests yet.');
+  $$('[data-resolve-ticket]').forEach(b=>b.onclick=()=>attempt(async()=>{await api(`/support/${b.dataset.resolveTicket}`,'PATCH',{status:'RESOLVED'});await loadTickets();toast('Request resolved.');}));
+});}
+function openTicketForm(){formModal('New support request',`<label>Subject<input name="subject" placeholder="Briefly describe the issue" required autofocus></label><label>Category<select name="category">${['GENERAL','BUG','BILLING','ACCOUNT','FEATURE_REQUEST'].map(c=>option(c,titleCase(c))).join('')}</select></label><label>What happened?<textarea name="message" placeholder="Steps to reproduce, or anything that helps us understand" required maxlength="6000"></textarea></label>`,'Send request',async f=>{const t=await api('/support','POST',f);return async()=>{await showView('support');openTicketFiles(t.id);};});}
+function openTicketFiles(id){
+  showModal('Attach files',`<p>Your request was sent. Add screenshots, documents or videos if they help, up to 20 MB each.</p><form id="supportFileForm" class="inline-add"><input type="file" name="file" aria-label="File to attach" required autofocus><button class="btn btn-primary" type="submit">Upload</button></form><div class="modal-footer"><button type="button" class="btn btn-secondary" data-close>Done</button></div>`);
+  onSubmit('#supportFileForm',async(f,form)=>{await api(`/support/${id}/attachments`,'POST',new FormData(form));form.reset();toast('File uploaded.');});
+}
+
+// ---- Platform console
+async function loadPlatform(){return attempt(async()=>{
+  const [p,payments,workspaces,users]=await Promise.all(['overview','payments','workspaces','users'].map(x=>api('/platform/'+x)));
+  $('#platformUsers').textContent=p.users;$('#platformWorkspaces').textContent=p.workspaces;$('#platformTrials').textContent=p.trials;$('#platformTickets').textContent=p.openTickets;
+  const day=d=>new Date(d).toLocaleDateString(),none=(n,t)=>`<tr><td colspan="${n}" class="table-empty">${t}</td></tr>`;
+  $('#platformWorkspaceRows').innerHTML=workspaces.map(w=>`<tr><td><b>${escapeHtml(w.name)}</b><br><small>#${w.id}</small></td><td>${escapeHtml(w.ownerName)}<br><small>${escapeHtml(w.ownerEmail)}</small></td><td>${titleCase(escapeHtml(w.plan))}</td><td><span class="chip ${w.hasAccess?'good':''}">${titleCase(escapeHtml(w.status))}${w.hasAccess?'':', no access'}</span></td><td>${day(w.trialEndsAt)}</td></tr>`).join('')||none(5,'No workspaces.');
+  $('#platformUserRows').innerHTML=users.map(u=>`<tr data-row tabindex="0"><td><b>${escapeHtml(u.name)}</b><br><small>${escapeHtml(u.email)}</small></td><td>${titleCase(escapeHtml(u.platformRole))}</td><td>${day(u.createdAt)}</td><td><span class="chip ${u.enabled?'good':''}">${u.enabled?'Enabled':'Disabled'}</span></td><td>${u.platformRole==='PLATFORM_OWNER'?'Protected':`<button class="text-link" data-primary data-user-enabled="${u.id}" data-enabled="${u.enabled}">${u.enabled?'Disable':'Enable'}</button>`}</td></tr>`).join('')||none(5,'No accounts.');
+  $('#platformPaymentRows').innerHTML=payments.map(r=>`<tr data-row tabindex="0"><td>#${r.workspaceId}</td><td>${titleCase(escapeHtml(r.plan))}</td><td>${money(r.amountPaise)}</td><td><span class="chip">${titleCase(escapeHtml(r.status))}</span></td><td>${day(r.createdAt)}</td><td>${r.status==='PAID'?`<button class="text-link danger" data-primary data-refund="${r.id}">Refund</button>`:''}</td></tr>`).join('')||none(6,'No payments.');
+  $$('[data-user-enabled]').forEach(b=>b.onclick=async()=>{const on=b.dataset.enabled!=='true',word=on?'Enable':'Disable';if(await confirmAction(`${word} this account?`,word))attempt(async()=>{await api(`/platform/users/${b.dataset.userEnabled}`,'PATCH',{enabled:on});await loadPlatform();toast(`Account ${on?'enabled':'disabled'}.`);});});
+  $$('[data-refund]').forEach(b=>b.onclick=async()=>{if(await confirmAction('Send a full refund for this payment through Razorpay? The workspace plan will be suspended.','Refund'))attempt(async()=>{await api(`/platform/payments/${b.dataset.refund}/refund`,'POST',{});await loadPlatform();toast('Refund accepted by Razorpay.');});});
+});}
+
+// ---- Live updates
+function setupRealtime(){
+  const show=(text,on)=>{$('#liveStatus').innerHTML=`<i></i> ${text}`;$('#liveStatus').classList.toggle('on',!!on);};
+  if(!window.SockJS||!window.Stomp)return show('Offline');
+  const sock=new SockJS('/ws');state.stomp=Stomp.over(sock);state.stomp.debug=()=>{};
+  const lost=()=>show('Offline');
+  state.stomp.connect({},()=>{show('Live',true);
+    state.workspaceSubscription=state.stomp.subscribe(`/topic/workspaces/${state.me.workspace.id}`,async()=>{await loadBoards();if(['board','overview'].includes(state.view))VIEWS[state.view]();});
+    subscribeBoard();},lost);
+}
+function subscribeBoard(){
+  if(!state.stomp?.connected||!state.boardId||state.subscription?.board===state.boardId)return;
+  state.subscription?.unsubscribe();
+  state.subscription=state.stomp.subscribe(`/topic/boards/${state.boardId}`,()=>{if(['board','overview'].includes(state.view))VIEWS[state.view]();setTimeout(loadNotifications,1500);});
+  state.subscription.board=state.boardId;
+}
+
+// ---- Shell
+$('#menuToggle').onclick=()=>{$('#sidebar').classList.add('open');$('#mobileScrim').classList.add('show');};
+$('#closeSidebar').onclick=$('#mobileScrim').onclick=closeSidebar;
+function toggleTheme(){const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('forgeboard-theme',next);}
+document.addEventListener('DOMContentLoaded',bootstrap);
