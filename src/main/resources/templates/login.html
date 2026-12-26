@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f5ff">
+  <title>Sign in · ForgeBoard</title>
+  <link rel="stylesheet" href="/css/app.css?v=20261205-feature-pack1">
+</head>
+<body class="auth-page auth-login">
+  <div class="auth-atmosphere" aria-hidden="true">
+    <span class="ambient-orb orb-one"></span><span class="ambient-orb orb-two"></span>
+    <span class="ambient-orb orb-three"></span><span class="ambient-grid"></span>
+    <span class="ambient-star star-one">✦</span><span class="ambient-star star-two">✧</span>
+  </div>
+
+  <main class="auth-layout">
+    <section class="auth-showcase" aria-label="ForgeBoard introduction">
+      <a class="auth-brand auth-brand-left" href="/">
+        <span class="brand-mark">F</span>
+        <span><b>ForgeBoard</b><small>BY FORGESOFT</small></span>
+      </a>
+
+      <div class="showcase-copy">
+        <div class="showcase-pill"><i></i> YOUR TEAM'S WORKSPACE, IN SYNC</div>
+        <h2>Make great work<br>feel <span>effortless.</span></h2>
+        <p>Bring projects, people, and progress into one calm, clear space. Spend less time chasing updates and more time moving forward.</p>
+        <div class="showcase-points">
+          <span><b>✦</b> One place for every project</span>
+          <span><b>↗</b> Momentum everyone can see</span>
+        </div>
+      </div>
+
+      <div class="showcase-visual" aria-hidden="true">
+        <div class="visual-orbit orbit-a"></div><div class="visual-orbit orbit-b"></div>
+        <div class="visual-window">
+          <div class="visual-window-head">
+            <div class="window-dots"><i></i><i></i><i></i></div>
+            <span>Product launch <b>·</b> Team board</span>
+            <span class="visual-live"><i></i> Live</span>
+          </div>
+          <div class="visual-window-body">
+            <div class="visual-summary"><div><small>PROJECT PROGRESS</small><strong>78%</strong><span>You're on a roll <b>↗</b></span></div><div class="visual-ring"><span>78%</span></div></div>
+            <div class="visual-columns">
+              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-violet"></i> To do <small>2</small></div><div class="visual-task"><b>Review user feedback</b><span><i></i><i></i><i></i></span></div></div>
+              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-blue"></i> In progress <small>1</small></div><div class="visual-task visual-task-active"><b>Polish the new experience</b><span><i></i><i></i></span></div><div class="visual-task"><b>Prepare release notes</b><span><i></i><i></i><i></i></span></div></div>
+              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-green"></i> Done <small>4</small></div><div class="visual-task visual-task-done"><b>Align the project team</b><span>✓ Completed</span></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="floating-chip chip-top"><span class="chip-icon">✦</span><span><b>Team in sync</b><small>Updates are flowing</small></span><i class="chip-pulse"></i></div>
+        <div class="floating-chip chip-bottom"><span class="chip-check">✓</span><span><b>Milestone reached</b><small>Nice work, team!</small></span></div>
+        <div class="visual-spark spark-a">✧</div><div class="visual-spark spark-b">✦</div>
+      </div>
+
+      <div class="showcase-caption"><span>PLAN WITH CLARITY</span><i></i><span>BUILD WITH MOMENTUM</span><i></i><span>CELEBRATE PROGRESS</span></div>
+    </section>
+
+    <section class="auth-side">
+      <div class="auth-card">
+        <div class="auth-card-topline"><span class="auth-kicker">WELCOME BACK</span><span class="secure-note"><span>♢</span> Secure sign in</span></div>
+        <h1>Good to see you again.</h1>
+        <p class="auth-lead">Sign in to pick up right where your team left off.</p>
+        <div class="alert success" th:if="${param.registered}">Your workspace is ready. Sign in to continue.</div>
+        <div class="alert" th:if="${param.error}">Email or password is incorrect.</div>
+        <form method="post" th:action="@{/login}" class="auth-form">
+          <label>Email address<input type="email" name="username" placeholder="you@company.com" required autocomplete="username"></label>
+          <label>Password<input type="password" name="password" placeholder="Your password" required autocomplete="current-password"></label>
+          <button class="btn btn-primary btn-wide auth-submit" type="submit">Sign in <span>→</span></button>
+        </form>
+        <div class="auth-foot">New to ForgeBoard? <a href="/register">Create an account</a></div>
+      </div>
+      <div class="auth-bottom"><span class="bottom-spark">✦</span> Organize work. Bring teams together. Ship better.</div>
+      <div class="auth-legal">A little more clarity. A lot more momentum. <span>© ForgeSoft</span></div>
+    </section>
+  </main>
+  <script>document.querySelectorAll('.auth-form input').forEach((input)=>{input.addEventListener('focus',()=>input.closest('label').classList.add('is-focused'));input.addEventListener('blur',()=>input.closest('label').classList.remove('is-focused'));});</script>
+</body>
+</html>

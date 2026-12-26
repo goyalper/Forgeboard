@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f5ff">
+  <title>Create workspace · ForgeBoard</title>
+  <link rel="stylesheet" href="/css/app.css?v=20261205-feature-pack1">
+</head>
+<body class="auth-page auth-register">
+  <div class="auth-atmosphere" aria-hidden="true">
+    <span class="ambient-orb orb-one"></span><span class="ambient-orb orb-two"></span>
+    <span class="ambient-orb orb-three"></span><span class="ambient-grid"></span>
+    <span class="ambient-star star-one">✦</span><span class="ambient-star star-two">✧</span>
+  </div>
+  <main class="auth-layout">
+    <section class="auth-showcase" aria-label="ForgeBoard introduction">
+      <a class="auth-brand auth-brand-left" href="/">
+        <span class="brand-mark">F</span>
+        <span><b>ForgeBoard</b><small>BY FORGESOFT</small></span>
+      </a>
+      <div class="showcase-copy">
+        <div class="showcase-pill"><i></i> YOUR NEXT CHAPTER STARTS HERE</div>
+        <h2>Turn big ideas<br>into <span>real progress.</span></h2>
+        <p>Give your team a shared space to plan clearly, stay in sync, and celebrate every little win along the way.</p>
+        <div class="showcase-points">
+          <span><b>✦</b> Start with a 30-day workspace trial</span>
+          <span><b>↗</b> Invite your team when you're ready</span>
+        </div>
+      </div>
+      <div class="showcase-visual register-visual" aria-hidden="true">
+        <div class="visual-orbit orbit-a"></div><div class="visual-orbit orbit-b"></div>
+        <div class="visual-window">
+          <div class="visual-window-head"><div class="window-dots"><i></i><i></i><i></i></div><span>Your next big thing <b>·</b> Workspace</span><span class="visual-live"><i></i> Ready</span></div>
+          <div class="visual-window-body">
+            <div class="visual-summary"><div><small>YOUR TEAM'S MOMENTUM</small><strong>Let's go!</strong><span>Every great project starts somewhere <b>✦</b></span></div><div class="visual-ring ring-start"><span>01</span></div></div>
+            <div class="visual-columns">
+              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-violet"></i> Ideas <small>3</small></div><div class="visual-task"><b>Dream it up</b><span><i></i><i></i></span></div></div>
+              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-blue"></i> Building <small>2</small></div><div class="visual-task visual-task-active"><b>Make it happen</b><span><i></i><i></i><i></i></span></div></div>
+              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-green"></i> Wins <small>✦</small></div><div class="visual-task visual-task-done"><b>Celebrate progress</b><span>Coming soon</span></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="floating-chip chip-top"><span class="chip-icon">✧</span><span><b>Your space, your way</b><small>Built around your team</small></span><i class="chip-pulse"></i></div>
+        <div class="floating-chip chip-bottom"><span class="chip-check">✓</span><span><b>30 days to explore</b><small>No card required</small></span></div>
+        <div class="visual-spark spark-a">✧</div><div class="visual-spark spark-b">✦</div>
+      </div>
+      <div class="showcase-caption"><span>START SIMPLE</span><i></i><span>GROW TOGETHER</span><i></i><span>DO MEANINGFUL WORK</span></div>
+    </section>
+
+    <section class="auth-side">
+      <div class="auth-card auth-card-register">
+        <div class="auth-card-topline"><span class="auth-kicker">START YOUR WORKSPACE</span><span class="secure-note"><span>✧</span> Free to get started</span></div>
+        <h1>Make room for great work.</h1>
+        <p class="auth-lead">Create your account and start a 30-day workspace trial.</p>
+        <div class="alert" th:if="${error}" th:text="${error}"></div>
+        <form method="post" th:action="@{/register}" class="auth-form">
+          <label>Your name<input name="name" placeholder="Alex Morgan" required minlength="2" autocomplete="name"></label>
+          <label>Work email<input type="email" name="email" placeholder="you@company.com" required autocomplete="email"></label>
+          <label>Workspace name<input name="workspace" placeholder="Acme Studio" required minlength="2"></label>
+          <label>Password<input type="password" name="password" placeholder="At least 10 characters" required minlength="10" autocomplete="new-password"></label>
+          <button class="btn btn-primary btn-wide auth-submit" type="submit">Create workspace <span>→</span></button>
+        </form>
+        <div class="auth-foot">Already have an account? <a href="/login">Sign in</a></div>
+      </div>
+      <div class="auth-bottom"><span class="bottom-spark">✦</span> 30 days to try it with your team. No card required.</div>
+      <div class="auth-legal">Your team's next chapter starts here. <span>© ForgeSoft</span></div>
+    </section>
+  </main>
+  <script>document.querySelectorAll('.auth-form input').forEach((input)=>{input.addEventListener('focus',()=>input.closest('label').classList.add('is-focused'));input.addEventListener('blur',()=>input.closest('label').classList.remove('is-focused'));});</script>
+</body>
+</html>
