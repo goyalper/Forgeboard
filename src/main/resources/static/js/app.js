@@ -1,6 +1,6 @@
 /* ForgeBoard client: data always comes from the server. Keyboard shortcuts live in shortcuts.js, the profile page in profile.js. */
 const API='/api';
-const state={me:null,boards:[],boardId:null,columns:[],tasks:[],members:[],tickets:[],view:'overview',boardView:'kanban',stomp:null,subscription:null,workspaceSubscription:null,dragged:null,focusTask:null,taskId:null,locks:[],lockRenewal:null,calendarMonth:startOfMonth(),notifications:[]};
+const state={me:null,boards:[],boardId:null,boardIds:savedBoards(),columns:[],tasks:[],members:[],tickets:[],view:'overview',boardView:'kanban',stomp:null,subscriptions:new Map(),workspaceSubscription:null,dragged:null,draggedColumn:null,refreshAfterDrag:false,focusTask:null,taskId:null,locks:[],lockRenewal:null,calendarMonth:startOfMonth(),notifications:[]};
 const $=s=>document.querySelector(s); const $$=s=>[...document.querySelectorAll(s)];
 const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=n=>`<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
@@ -8,6 +8,9 @@ const empty=text=>`<div class="empty-state">${text}</div>`;
 const titleCase=v=>{const s=String(v||'').replaceAll('_',' ').toLowerCase();return s.charAt(0).toUpperCase()+s.slice(1);};
 const priorityTag=p=>`<span class="priority p-${escapeHtml(p)}">${titleCase(escapeHtml(p))}</span>`;
 const PRIORITIES=['LOW','MEDIUM','HIGH','URGENT'];
+const ROLE_NAMES={OWNER:'Company owner',ADMIN:'Tech admin',MANAGER:'Manager',MEMBER:'Employee'};
+const roleName=r=>ROLE_NAMES[r]||titleCase(r);
+const canSetUpBoards=()=>state.me?.canSetUpBoards!==false;
 const isAdmin=()=>['OWNER','ADMIN'].includes(state.me?.role);
 function startOfMonth(offset=0,from=new Date()){return new Date(from.getFullYear(),from.getMonth()+offset,1);}
 
@@ -19,7 +22,7 @@ async function api(path,method='GET',body){
   if(res.status===401){location.href='/login';throw new Error('Please sign in again.');}
   if(res.status===204)return null;
   const data=(res.headers.get('content-type')||'').includes('json')?await res.json():await res.text();
-  if(!res.ok)throw new Error(typeof data==='string'?data:(data.error||data.message||'Something went wrong.'));
+  if(!res.ok)throw new Error(typeof data==='string'?data:(data.message||data.error||'Something went wrong.'));
   return data;
 }
 /** Runs an action and shows its error, if any, as a message. */
@@ -79,38 +82,57 @@ $('#modal').addEventListener('click',e=>{if(e.target===$('#modal')||e.target.clo
 async function bootstrap(){
   const hour=new Date().getHours();$('#greeting').textContent='Good '+(hour<12?'morning':hour<17?'afternoon':'evening');
   await attempt(async()=>{
-    state.me=await api('/me');showIdentity();
+    state.me=await api('/me');showIdentity();document.body.classList.toggle('no-board-setup',!canSetUpBoards());
     await Promise.all([loadBoards(),loadMembers()]);
     if(!isAdmin())$$('[data-cmd="member.new"]').forEach(b=>b.classList.add('hidden'));
     setupRealtime();loadNotifications();
     const params=new URLSearchParams(location.search);history.replaceState(null,'',location.pathname);
     if(params.has('task'))return openTaskAnywhere(Number(params.get('task')));
     if(params.has('google')){showView('profile');return params.get('google')==='connected'?toast('Google connected. You can now sign in with it.'):toast('Choose the Google account that uses '+state.me.email+'. If that account is already connected elsewhere, disconnect it there first.','error');}
-    await showView($('#view-'+params.get('view'))?params.get('view'):'overview');
+    await showView($('#view-'+params.get('view'))?params.get('view'):state.me.platformRole==='PLATFORM_OWNER'?'platform':'overview');
   });
 }
 function showIdentity(){
   $('#sidebarName').textContent=$('#greetingName').textContent=state.me.name;$('#sidebarEmail').textContent=state.me.email;
+  $('#roleName').textContent=state.me.platformRole==='PLATFORM_OWNER'?'Application owner':roleName(state.me.role);
   for(const id of ['#sidebarAvatar','#topAvatar','#profileAvatar']){$(id).textContent=initials(state.me.name);$(id).style.background=state.me.avatarColor||'';}
 }
 async function openTaskAnywhere(id,boardId){
   if(!boardId)boardId=(await api(`/tasks/${id}`)).boardId;
-  state.boardId=boardId;await showView('board');await openTask(id);
+  await openBoard(boardId);await openTask(id);
 }
 
 // ---- Overview
 async function loadBoards(){
   state.boards=await api('/boards');
-  if(!state.boards.some(b=>b.id===state.boardId))state.boardId=state.boards[0]?.id??null;
+  const exists=id=>state.boards.some(b=>b.id===id);
+  state.boardIds=state.boardIds.filter(exists);
+  if(!exists(state.boardId))state.boardId=state.boardIds[0]??state.boards[0]?.id??null;
+  if(state.boardId!==null&&!state.boardIds.includes(state.boardId))state.boardIds=severalBoards()?[...state.boardIds,state.boardId]:[state.boardId];
+  localStorage.setItem('forgeboard-boards',JSON.stringify(severalBoards()?state.boardIds:[]));
   $('#boardSelect').innerHTML=state.boards.map(b=>`<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');
   $('#boardSelect').value=String(state.boardId??'');
 }
+/** Tech admins see their company's sign-in links and roles, managers see each person's load. */
+function showRolePanel(home){
+  const box=$('#rolePanel');box.classList.toggle('hidden',home.mode==='EMPLOYEE');
+  if(home.mode==='MANAGER')box.innerHTML=`<div class="panel-heading"><div><h2>Your team</h2><p>People with late work come first.</p></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Person</th><th>Open</th><th>Late</th><th>Done</th></tr></thead><tbody>${home.team.map(p=>`<tr><td><div class="person-cell">${avatar(p.name,p.avatarColor)}<span><b>${escapeHtml(p.name)}</b><small>${p.role?escapeHtml(roleName(p.role)):'Nobody is working on these'}</small></span></div></td><td>${p.open}</td><td class="${p.overdue?'overdue':''}">${p.overdue}</td><td>${p.done}</td></tr>`).join('')}</tbody></table></div>`;
+  if(home.mode!=='ADMIN')return;
+  const link=as=>`${location.origin}/login?as=${as}&company=${home.code}`,n=home.people;
+  box.innerHTML=`<div class="panel-heading"><div><h2>Your company's sign-in</h2><p>Company code <b class="company-code">${escapeHtml(home.code)}</b>. Send each person the link for their role.</p></div><button class="btn btn-quiet" id="changeCode">Change code</button></div>
+    <div class="role-links">${[['admin','Tech admins',n.OWNER+n.ADMIN],['manager','Managers',n.MANAGER],['employee','Employees',n.MEMBER]].map(([as,label,count])=>`<div><b>${count}</b><span>${label}</span><button class="btn btn-secondary" data-copy-link="${as}">Copy sign-in link</button></div>`).join('')}</div>`;
+  $$('[data-copy-link]').forEach(b=>b.onclick=()=>attempt(async()=>{await navigator.clipboard.writeText(link(b.dataset.copyLink));toast('Sign-in link copied.');}));
+  $('#changeCode').onclick=()=>formModal('Change company code',`<label>Company code<input name="code" value="${escapeHtml(home.code)}" required minlength="3" maxlength="40" autofocus autocapitalize="none" spellcheck="false"><small>Letters, digits and hyphens. Links with the old code stop working.</small></label>`,'Save code',async f=>{await api('/company','PATCH',f);toast('Company code changed.');return loadOverview;});
+}
 async function loadOverview(){return attempt(async()=>{
-  const [a,due]=await Promise.all([api('/analytics'),api('/due')]);
-  $('#statBoards').textContent=a.boards;$('#statTasks').textContent=a.tasks;$('#statOverdue').textContent=a.overdue;$('#statOverdue').classList.toggle('late',a.overdue>0);
+  const home=await api('/dashboard'),own=home.mode==='EMPLOYEE';
+  const [a,due]=own?[home.summary,home.tasks]:await Promise.all([api('/analytics'),api('/due')]);
+  showRolePanel(home);
+  if(own){$('#overviewLead').textContent='Here is the work assigned to you.';$('#dueTitle').textContent='Your open tasks';$('#dueText').textContent='Soonest due date first.';$('#statBoardsLabel').textContent='Still open';}
+  $('#statBoards').textContent=own?a.tasks-a.completed:a.boards;$('#statTasks').textContent=a.tasks;$('#statOverdue').textContent=a.overdue;$('#statOverdue').classList.toggle('late',a.overdue>0);
   $('#statCompletion').textContent=a.completionPercent+'%';$('#statCompletedText').textContent=`of tasks finished (${a.completed} of ${a.tasks})`;$('#statProgressBar').style.width=a.completionPercent+'%';
   const today=isoDate(new Date());
-  $('#dueList').innerHTML=due.map(t=>`<button class="row" data-row data-open-task="${t.id}" data-board="${t.boardId}"><span class="dot p-${escapeHtml(t.priority)}" title="${titleCase(t.priority)} priority"></span><span class="row-main"><b>${escapeHtml(t.title)}</b><small>${escapeHtml(t.board)}</small></span><span class="row-end ${t.dueDate<today?'overdue':''}">${t.dueDate<today?'Late, ':''}${t.dueDate===today?'Today':friendlyDate(t.dueDate)}</span></button>`).join('')||empty('Nothing is due this week.');
+  $('#dueList').innerHTML=due.map(t=>`<button class="row" data-row data-open-task="${t.id}" data-board="${t.boardId}"><span class="dot p-${escapeHtml(t.priority)}" title="${titleCase(t.priority)} priority"></span><span class="row-main"><b>${escapeHtml(t.title)}</b><small>${escapeHtml(t.board)}</small></span><span class="row-end ${t.dueDate&&t.dueDate<today?'overdue':''}">${!t.dueDate?'No due date':(t.dueDate<today?'Late, ':'')+(t.dueDate===today?'Today':friendlyDate(t.dueDate))}</span></button>`).join('')||empty(own?'Nothing is assigned to you right now.':'Nothing is due this week.');
   $('#overviewBoardList').innerHTML=state.boards.slice(0,6).map(b=>`<button class="row" data-row data-open-board="${b.id}">${icon('board')}<span class="row-main"><b>${escapeHtml(b.name)}</b>${b.description?`<small>${escapeHtml(b.description)}</small>`:''}</span></button>`).join('')||empty('No boards yet. Create one to get started.');
   const mix=[...PRIORITIES].reverse().map(p=>[p,a.priorities[p]||0]);
   $('#priorityMix').innerHTML=`<div class="mix-bar">${mix.filter(m=>m[1]).map(([p,n])=>`<i class="p-${p}" style="flex:${n}"></i>`).join('')}</div><div class="mix-key">${mix.map(([p,n])=>`<div>${priorityTag(p)}<b>${n}</b></div>`).join('')}</div>`;
@@ -118,90 +140,136 @@ async function loadOverview(){return attempt(async()=>{
 document.addEventListener('click',e=>{
   const task=e.target.closest('[data-open-task]'),board=e.target.closest('[data-open-board]');
   if(task)attempt(()=>openTaskAnywhere(Number(task.dataset.openTask),Number(task.dataset.board)));
-  if(board){state.boardId=Number(board.dataset.openBoard);showView('board');}
+  if(board)openBoard(Number(board.dataset.openBoard));
 });
 
 // ---- Board
-async function refreshBoard(){return attempt(async()=>{
+// state.boardIds are the boards on screen. state.boardId is the one last used, which board commands apply to.
+function savedBoards(){try{const ids=JSON.parse(localStorage.getItem('forgeboard-boards'));return Array.isArray(ids)?ids:[];}catch{return [];}}
+const severalBoards=()=>state.boardIds.length>1;
+const boardColumns=id=>state.columns.filter(c=>c.boardId===id);
+const plural=(n,word)=>`${n} ${word}${n===1?'':'s'}`;
+/** Names the board in a dialog title when more than one is on screen. */
+const onBoard=(title,id)=>severalBoards()?`${title} in ${state.boards.find(b=>b.id===id)?.name}`:title;
+let boardRun=0,boardLoad;
+function refreshBoard(){return boardLoad=loadShownBoards(++boardRun);}
+async function loadShownBoards(run){return attempt(async()=>{
   await loadBoards();
-  const board=state.boards.find(b=>b.id===state.boardId);
-  if(!board){state.columns=[];state.tasks=[];$('#boardDescription').textContent=$('#taskCountLabel').textContent='';$('#listRoot').classList.add('hidden');$('#boardRoot').classList.remove('hidden');$('#boardRoot').innerHTML=empty('No boards yet. Create your first board to get started.');return;}
-  [state.columns,state.tasks]=await Promise.all([api(`/boards/${board.id}/columns`),api(`/boards/${board.id}/tasks`)]);
-  $('#boardDescription').textContent=board.description?board.description.replace(/([^.!?])$/,'$1.'):'';
-  $('#taskCountLabel').textContent=`${state.tasks.length} ${state.tasks.length===1?'task':'tasks'} in ${state.columns.length} ${state.columns.length===1?'group':'groups'}.`;
-  renderBoard();subscribeBoard();
+  const get=what=>Promise.all(state.boardIds.map(id=>api(`/boards/${id}/${what}`)));
+  const [columns,tasks]=await Promise.all([get('columns'),get('tasks')]);
+  if(run!==boardRun)return boardLoad; // A newer load has started; its data wins.
+  state.columns=columns.flat();state.tasks=tasks.flat();
+  const several=severalBoards(),board=state.boards.find(b=>b.id===state.boardId);
+  $('#boardPick').classList.toggle('hidden',several);$('#boardsShown').classList.toggle('hidden',!several);$('#boardAddGroup').classList.toggle('hidden',several);
+  $('#boardsShown').textContent=plural(state.boardIds.length,'board');
+  $('#boardDescription').textContent=!several&&board?.description?board.description.replace(/([^.!?])$/,'$1.'):'';
+  $('#taskCountLabel').textContent=board?`${plural(state.tasks.length,'task')} in ${plural(state.columns.length,'group')}.`:'';
+  renderBoard();subscribeBoards();
 });}
+async function openBoard(id){state.boardId=id;await showView('board');if(severalBoards())revealBoard(id);}
+function setActiveBoard(id){state.boardId=id;$('#boardSelect').value=String(id);$$('[data-board-section]').forEach(s=>s.classList.toggle('active',Number(s.dataset.boardSection)===id));}
+function revealBoard(id){setActiveBoard(id);const section=$(`[data-board-section="${id}"]`);section?.scrollIntoView({block:'start'});section?.focus({preventScroll:true});}
+// Using anything inside a board makes it the one that board commands apply to.
+for(const type of ['pointerdown','focusin','click'])$('#boardRoot').addEventListener(type,e=>{const section=e.target.closest('[data-board-section]');if(section)setActiveBoard(Number(section.dataset.boardSection));},true);
+function chooseBoards(){
+  if(state.boards.length<2)return toast('Create another board first.','error');
+  formModal('Boards to show together',`<div class="board-choices">${state.boards.map(b=>`<label class="check"><input type="checkbox" name="board" value="${b.id}" ${state.boardIds.includes(b.id)?'checked':''}> <span>${escapeHtml(b.name)}</span></label>`).join('')}</div>`,'Show boards',async()=>{
+    const ids=$$('#modalForm [name=board]:checked').map(x=>Number(x.value));if(!ids.length)throw new Error('Choose at least one board.');
+    showBoards(ids);return()=>showView('board');});
+}
+function showBoards(ids){state.boardIds=ids;if(!ids.includes(state.boardId))state.boardId=ids[0];}
 function filteredTasks(){const q=$('#boardSearch').value.toLowerCase().trim();return state.tasks.filter(t=>!q||`${t.title} ${t.description} ${t.assignee} ${t.priority}`.toLowerCase().includes(q));}
 function columnTasks(tasks,id){return tasks.filter(t=>t.columnId===id).sort((a,b)=>(a.position??0)-(b.position??0)||a.id-b.id);}
 function renderBoard(){
-  const focused=state.focusTask??document.activeElement?.closest?.('[data-task]')?.dataset.task;state.focusTask=null;
-  const tasks=filteredTasks(),list=state.boardView==='list';
-  $('#boardRoot').classList.toggle('hidden',list);$('#listRoot').classList.toggle('hidden',!list);
-  if(list)renderList(tasks);
-  else{
-    const scroll=new Map($$('.column').map(c=>[c.dataset.col,c.querySelector('.task-list').scrollTop]));
-    $('#boardRoot').innerHTML=state.columns.map(col=>{const rows=columnTasks(tasks,col.id);return `<section class="column" data-col="${col.id}" aria-label="${escapeHtml(col.name)}"><div class="column-head" draggable="true" data-column-drag="${col.id}" title="Drag to reorder group"><strong>${escapeHtml(col.name)}</strong><span class="column-count">${rows.length}</span><button class="icon-btn" data-column-menu="${col.id}" aria-label="Edit group ${escapeHtml(col.name)}" title="Edit group (G)">${icon('more')}</button></div><div class="task-list" data-drop="${col.id}">${rows.map(taskCard).join('')||'<div class="column-empty">No tasks here</div>'}</div><button class="column-add" data-add-task="${col.id}">Add a task</button></section>`;}).join('')||empty('This board has no groups yet. Add a group to begin.');
-    $$('.column').forEach(c=>{c.querySelector('.task-list').scrollTop=scroll.get(c.dataset.col)||0;});
-    bindBoardEvents();
-  }
-  if(focused)$(`#view-board [data-task="${focused}"]`)?.focus();
+  const active=document.activeElement,focused=state.focusTask??active?.closest?.('[data-task]')?.dataset.task,focusedMenu=active?.dataset?.columnMenu;state.focusTask=null;
+  const tasks=filteredTasks(),root=$('#boardRoot'),several=severalBoards();
+  const scroll=new Map([...$$('.column').map(c=>['c'+c.dataset.col,c.querySelector('.task-list').scrollTop]),...$$('[data-track]').map(t=>['t'+t.dataset.track,t.scrollLeft])]);
+  root.classList.toggle('several',several);
+  root.innerHTML=state.boardIds.map(id=>{
+    const board=state.boards.find(b=>b.id===id);if(!board)return '';
+    const rows=tasks.filter(t=>t.boardId===id);
+    return `<section class="board-section ${id===state.boardId?'active':''}" data-board-section="${id}" tabindex="-1" aria-label="${escapeHtml(board.name)}">${several?boardHead(board,rows.length):''}${state.boardView==='list'?taskTable(rows):kanban(id,rows)}</section>`;
+  }).join('')||empty('No boards yet. Create your first board to get started.');
+  $$('.column').forEach(c=>{c.querySelector('.task-list').scrollTop=scroll.get('c'+c.dataset.col)||0;});
+  $$('[data-track]').forEach(t=>{t.scrollLeft=scroll.get('t'+t.dataset.track)||0;});
+  decorateShortcuts(root);bindBoardEvents();
+  if(focused)$(`#view-board [data-task="${focused}"]`)?.focus();else if(focusedMenu)$(`[data-column-menu="${focusedMenu}"]`)?.focus();
 }
+function boardHead(b,count){return `<header class="board-section-head"><h2>${escapeHtml(b.name)}</h2><span class="column-count">${plural(count,'task')}</span><button class="btn btn-quiet" data-cmd="group.new" data-no-hint>${icon('plus')}Add group</button><button class="icon-btn" data-cmd="board.edit" data-no-hint>${icon('edit')}</button><button class="icon-btn" data-cmd="board.delete" data-no-hint>${icon('trash')}</button><button class="icon-btn" data-hide-board="${b.id}" aria-label="Hide ${escapeHtml(b.name)}" title="Hide this board">${icon('close')}</button></header>`;}
+function kanban(id,tasks){return `<div class="kanban-board" data-track="${id}">${boardColumns(id).map(col=>{const rows=columnTasks(tasks,col.id);return `<section class="column" data-col="${col.id}" aria-label="${escapeHtml(col.name)}"><div class="column-head" ${canSetUpBoards()?'draggable="true" title="Drag to reorder group"':''} data-column-drag="${col.id}"><span class="grip">${icon('grip')}</span><strong>${escapeHtml(col.name)}</strong><span class="column-count">${rows.length}</span>${col.finished?`<span class="done-mark" title="Tasks in this group count as done">${icon('check')}</span>`:''}<button class="icon-btn" data-column-menu="${col.id}" aria-label="Edit group ${escapeHtml(col.name)}" title="Edit group (G)">${icon('more')}</button></div><div class="task-list" data-drop="${col.id}">${rows.map(taskCard).join('')||'<div class="column-empty">No tasks here</div>'}</div><button class="column-add" data-add-task="${col.id}">Add a task</button></section>`;}).join('')||empty('This board has no groups yet. Add a group to begin.')}</div>`;}
 function assigneeAvatar(name){return avatar(name,state.members.find(m=>m.name===name)?.avatarColor,'mini');}
-const isLate=t=>t.dueDate&&t.dueDate<isoDate(new Date());
+/** The server decides which groups count as done: the last one, or one named like Done. */
+const isDone=t=>!!state.columns.find(c=>c.id===t.columnId)?.finished;
+const doneMark=t=>isDone(t)?`<span class="done-mark" title="Done">${icon('check')}</span>`:'';
+const isLate=t=>!isDone(t)&&t.dueDate&&t.dueDate<isoDate(new Date());
 const repeats=t=>t.recurrenceType&&t.recurrenceType!=='NONE';
-function taskCard(t){return `<article class="task-card" draggable="true" tabindex="0" role="button" data-task="${t.id}"><b class="task-card-title">${escapeHtml(t.title)}${repeats(t)?` <span title="Repeats">${icon('repeat')}</span>`:''}</b>${t.description?`<p class="task-card-desc">${escapeHtml(t.description)}</p>`:''}<div class="task-card-footer">${priorityTag(t.priority)}${t.dueDate?`<span class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</span>`:''}${assigneeAvatar(t.assignee)}</div></article>`;}
-function renderList(tasks){
-  $('#listRoot').innerHTML=`<table class="data-table"><thead><tr><th>Task</th><th>Group</th><th>Priority</th><th>Assignee</th><th>Due date</th></tr></thead><tbody>${tasks.map(t=>`<tr data-task="${t.id}" data-row tabindex="0"><td><b>${escapeHtml(t.title)}</b></td><td>${escapeHtml(state.columns.find(c=>c.id===t.columnId)?.name||'–')}</td><td>${priorityTag(t.priority)}</td><td>${escapeHtml(t.assignee||'Unassigned')}</td><td class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</td></tr>`).join('')||'<tr><td colspan="5" class="table-empty">No matching tasks.</td></tr>'}</tbody></table>`;
-  $$('#listRoot [data-task]').forEach(row=>row.onclick=()=>openTask(Number(row.dataset.task)));
-}
-async function moveTask(id,columnId,position){return attempt(async()=>{await api(`/tasks/${id}/move`,'POST',{columnId,position});await refreshBoard();});}
-async function moveColumn(id,to){return attempt(async()=>{
-  const next=[...state.columns],from=next.findIndex(c=>c.id===id);if(from<0||to<0||to>=next.length||from===to)return;
-  next.splice(to,0,next.splice(from,1)[0]);
-  for(let i=0;i<next.length;i++)await api(`/columns/${next[i].id}`,'PATCH',{position:i});
+function taskCard(t){return `<article class="task-card ${isDone(t)?'is-done':''}" draggable="true" tabindex="0" role="button" data-task="${t.id}"><b class="task-card-title">${doneMark(t)}${escapeHtml(t.title)}${repeats(t)?` <span title="Repeats">${icon('repeat')}</span>`:''}</b>${t.description?`<p class="task-card-desc">${escapeHtml(t.description)}</p>`:''}<div class="task-card-footer">${priorityTag(t.priority)}${t.dueDate?`<span class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</span>`:''}${t.subtaskCount?`<span class="subtask-count ${t.subtasksDone===t.subtaskCount?'done':''}" title="${t.subtasksDone} of ${t.subtaskCount} subtasks done">${icon('check')}${t.subtasksDone}/${t.subtaskCount}</span>`:''}${assigneeAvatar(t.assignee)}</div></article>`;}
+function taskTable(tasks){return `<div class="panel flush"><table class="data-table"><thead><tr><th>Task</th><th>Group</th><th>Priority</th><th>Assignee</th><th>Due date</th></tr></thead><tbody>${tasks.map(t=>`<tr data-task="${t.id}" data-row tabindex="0"><td>${doneMark(t)}<b>${escapeHtml(t.title)}</b></td><td>${escapeHtml(state.columns.find(c=>c.id===t.columnId)?.name||'–')}</td><td>${priorityTag(t.priority)}</td><td>${escapeHtml(t.assignee||'Unassigned')}</td><td class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</td></tr>`).join('')||'<tr><td colspan="5" class="table-empty">No matching tasks.</td></tr>'}</tbody></table></div>`;}
+async function moveTask(id,columnId,position){return attempt(async()=>{await api(`/tasks/${id}/move`,'POST',{columnId,position});const task=()=>state.tasks.find(t=>t.id===id),before=task();const wasDone=before&&isDone(before);await refreshBoard();if(!wasDone&&task()&&isDone(task()))toast(`“${task().title}” is done.`);});}
+/** Moves a group so that it ends up at index "to" on its own board. */
+async function moveColumn(id,to){
+  const boardId=state.columns.find(c=>c.id===id)?.boardId,order=boardColumns(boardId).map(c=>c.id),from=order.indexOf(id);
+  if(from<0||to<0||to>=order.length||from===to)return;
+  order.splice(to,0,order.splice(from,1)[0]);
+  await attempt(()=>api(`/boards/${boardId}/columns/order`,'PUT',{columnIds:order}));
   await refreshBoard();
-});}
+}
+function endDrag(){state.dragged=state.draggedColumn=null;if(state.refreshAfterDrag){state.refreshAfterDrag=false;liveRefresh();}}
 function bindBoardEvents(){
   const clear=card=>card.classList.remove('drop-before','drop-after');
   const lowerHalf=(e,card)=>{const r=card.getBoundingClientRect();return e.clientY>=r.top+r.height/2;};
+  const boardOf=(rows,id)=>rows.find(x=>x.id===id)?.boardId;
+  // A task can only move between the groups of its own board.
+  const accepts=list=>state.dragged&&boardOf(state.tasks,state.dragged)===boardOf(state.columns,Number(list.dataset.drop));
+  $$('#boardRoot tr[data-task]').forEach(row=>row.onclick=()=>openTask(Number(row.dataset.task)));
   $$('.task-card').forEach(card=>{
-    const id=Number(card.dataset.task);
+    const id=Number(card.dataset.task),list=card.closest('[data-drop]');
     card.onclick=()=>openTask(id);
-    card.ondragstart=e=>{state.dragged=id;card.classList.add('dragging');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(id));};
-    card.ondragend=()=>{state.dragged=null;card.classList.remove('dragging');$$('.task-card').forEach(clear);};
-    card.ondragover=e=>{if(!state.dragged||state.dragged===id)return;e.preventDefault();const after=lowerHalf(e,card);card.classList.toggle('drop-after',after);card.classList.toggle('drop-before',!after);};
+    card.ondragstart=e=>{state.dragged=id;state.draggedColumn=null;card.classList.add('dragging');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(id));};
+    card.ondragend=()=>{card.classList.remove('dragging');$$('.task-card').forEach(clear);endDrag();};
+    card.ondragover=e=>{if(!accepts(list)||state.dragged===id)return;e.preventDefault();const after=lowerHalf(e,card);card.classList.toggle('drop-after',after);card.classList.toggle('drop-before',!after);};
     card.ondragleave=()=>clear(card);
-    card.ondrop=e=>{e.preventDefault();e.stopPropagation();if(!state.dragged||state.dragged===id)return;
-      const list=card.closest('[data-drop]'),others=[...list.querySelectorAll('[data-task]')].filter(x=>Number(x.dataset.task)!==state.dragged);
+    card.ondrop=e=>{if(!accepts(list))return;e.preventDefault();e.stopPropagation();if(state.dragged===id)return;
+      const others=[...list.querySelectorAll('[data-task]')].filter(x=>Number(x.dataset.task)!==state.dragged);
       moveTask(state.dragged,Number(list.dataset.drop),others.indexOf(card)+(lowerHalf(e,card)?1:0));};
   });
   $$('[data-drop]').forEach(list=>{
-    list.ondragover=e=>{if(!state.dragged)return;e.preventDefault();list.classList.add('drop-active');};
+    list.ondragenter=list.ondragover=e=>{if(!accepts(list))return;e.preventDefault();list.classList.add('drop-active');};
     list.ondragleave=e=>{if(!list.contains(e.relatedTarget))list.classList.remove('drop-active');};
-    list.ondrop=e=>{list.classList.remove('drop-active');if(!state.dragged)return;e.preventDefault();moveTask(state.dragged,Number(list.dataset.drop),list.querySelectorAll('[data-task]').length);};
+    list.ondrop=e=>{list.classList.remove('drop-active');if(!accepts(list))return;e.preventDefault();moveTask(state.dragged,Number(list.dataset.drop),list.querySelectorAll('[data-task]').length);};
   });
   $$('[data-add-task]').forEach(b=>b.onclick=()=>openTaskForm(Number(b.dataset.addTask)));
   $$('[data-column-menu]').forEach(b=>b.onclick=()=>openColumnMenu(Number(b.dataset.columnMenu)));
-  let dragged=null;
+  $$('[data-hide-board]').forEach(b=>b.onclick=()=>{showBoards(state.boardIds.filter(id=>id!==Number(b.dataset.hideBoard)));refreshBoard();});
+  const clearColumns=()=>$$('.column').forEach(c=>c.classList.remove('column-before','column-after'));
   $$('[data-column-drag]').forEach(head=>{
-    head.ondragstart=e=>{dragged=Number(head.dataset.columnDrag);e.dataTransfer.setData('text/plain',String(dragged));e.dataTransfer.effectAllowed='move';};
-    head.ondragend=()=>{dragged=null;$$('.column').forEach(c=>c.classList.remove('column-reorder-target'));};
+    const column=head.closest('.column');
+    head.ondragstart=e=>{state.draggedColumn=Number(head.dataset.columnDrag);state.dragged=null;const r=column.getBoundingClientRect();e.dataTransfer.setData('text/plain',head.dataset.columnDrag);e.dataTransfer.effectAllowed='move';e.dataTransfer.setDragImage(column,e.clientX-r.left,e.clientY-r.top);setTimeout(()=>column.classList.add('dragging'));};
+    head.ondragend=()=>{column.classList.remove('dragging');clearColumns();endDrag();};
   });
-  $$('.column').forEach(target=>{
-    const id=Number(target.dataset.col);
-    target.ondragover=e=>{if(!dragged||dragged===id)return;e.preventDefault();target.classList.add('column-reorder-target');};
-    target.ondragleave=()=>target.classList.remove('column-reorder-target');
-    target.addEventListener('drop',e=>{if(!dragged||dragged===id)return;e.preventDefault();moveColumn(dragged,state.columns.findIndex(c=>c.id===id));});
+  // The whole track takes a dragged group, so it can be dropped anywhere along the row, gaps and cards included.
+  $$('[data-track]').forEach(track=>{
+    const accepted=()=>state.draggedColumn&&boardOf(state.columns,state.draggedColumn)===Number(track.dataset.track);
+    const others=()=>[...track.querySelectorAll('.column')].filter(c=>Number(c.dataset.col)!==state.draggedColumn);
+    const indexAt=(e,columns)=>{const at=columns.findIndex(c=>{const r=c.getBoundingClientRect();return e.clientX<r.left+r.width/2;});return at<0?columns.length:at;};
+    // A quick flick can end on dragenter without a dragover, so both must accept the drop.
+    for(const type of ['dragenter','dragover'])track.addEventListener(type,e=>{if(!accepted())return;e.preventDefault();clearColumns();const columns=others(),at=indexAt(e,columns);if(at<columns.length)columns[at].classList.add('column-before');else columns.at(-1)?.classList.add('column-after');});
+    track.addEventListener('dragleave',e=>{if(!track.contains(e.relatedTarget))clearColumns();});
+    track.addEventListener('drop',e=>{if(!accepted())return;e.preventDefault();moveColumn(state.draggedColumn,indexAt(e,others()));});
   });
 }
+const defaultSubtaskField=(items=[])=>`<label>Default subtasks<textarea name="defaultSubtasks" placeholder="e.g. Check spelling">${escapeHtml(items.join('\n'))}</textarea><small>One per line. They are added to each task that enters this group, and can then be changed on the task.</small></label>`;
+const groupBody=f=>({name:f.name,defaultSubtasks:f.defaultSubtasks.split('\n')});
 function openColumnMenu(id){
   const col=state.columns.find(c=>c.id===id);if(!col)return;
-  formModal('Edit group',`<label>Group name<input name="name" value="${escapeHtml(col.name)}" required autofocus></label>`,'Save group',async f=>{await api(`/columns/${id}`,'PATCH',f);toast('Group updated.');return refreshBoard;},'<button type="button" class="btn btn-danger left" data-cmd="dialog.delete" id="deleteColumn">Delete group</button>');
+  const columns=boardColumns(col.boardId),at=columns.indexOf(col);
+  const position=`<label>Position<select name="position">${columns.map((c,i)=>option(i,i===at?`${i+1} (now)`:`${i+1}, ${i<at?'before':'after'} ${c.name}`,i===at)).join('')}</select></label>`;
+  formModal('Edit group',`<label>Group name<input name="name" value="${escapeHtml(col.name)}" required autofocus></label>${defaultSubtaskField(col.defaultSubtasks)}${position}`,'Save group',async f=>{await api(`/columns/${id}`,'PATCH',groupBody(f));toast('Group updated.');const to=Number(f.position);return to===at?refreshBoard:()=>moveColumn(id,to);},'<button type="button" class="btn btn-danger left" data-cmd="dialog.delete" id="deleteColumn">Delete group</button>');
   $('#deleteColumn').onclick=()=>attempt(async()=>{if(!await confirmAction(`Delete the group “${col.name}”? It must be empty.`))return;await api(`/columns/${id}`,'DELETE');closeModal();await refreshBoard();toast('Group deleted.');});
 }
-function openGroupForm(){if(!state.boardId)return toast('Create a board first.','error');formModal('Add a group','<label>Group name<input name="name" required autofocus placeholder="e.g. Waiting on client"></label>','Add group',async f=>{await api(`/boards/${state.boardId}/columns`,'POST',f);toast('Group added.');return refreshBoard;});}
+function openGroupForm(){const boardId=state.boardId;if(!boardId)return toast('Create a board first.','error');formModal(onBoard('Add a group',boardId),'<label>Group name<input name="name" required autofocus placeholder="e.g. Waiting on client"></label>'+defaultSubtaskField()+'<p class="fine-print">New groups go last, and tasks in the last group count as done. Drag the group to move it.</p>','Add group',async f=>{await api(`/boards/${boardId}/columns`,'POST',groupBody(f));toast('Group added.');return refreshBoard;});}
 const boardFields=(b={})=>`<label>Board name<input name="name" value="${escapeHtml(b.name||'')}" placeholder="e.g. Website redesign" required maxlength="100" autofocus></label><label>Description<textarea name="description" placeholder="What is this board for?">${escapeHtml(b.description||'')}</textarea></label>`;
-function openBoardForm(){formModal('New board',boardFields(),'Create board',async f=>{state.boardId=(await api('/boards','POST',f)).id;toast('Board created.');return()=>showView('board');});}
+function openBoardForm(){formModal('New board',boardFields(),'Create board',async f=>{const {id}=await api('/boards','POST',f);toast('Board created.');return()=>openBoard(id);});}
 function editBoard(){const b=state.boards.find(x=>x.id===state.boardId);if(b)formModal('Edit board',boardFields(b),'Save board',async f=>{await api(`/boards/${b.id}`,'PATCH',f);toast('Board updated.');return refreshBoard;});}
 async function deleteBoard(){const b=state.boards.find(x=>x.id===state.boardId);if(!b||!await confirmAction(`Permanently delete “${b.name}” with all its tasks, comments and files?`))return;await attempt(async()=>{await api(`/boards/${b.id}`,'DELETE');state.boardId=null;await refreshBoard();toast('Board deleted.');});}
 $('#boardSelect').onchange=e=>{state.boardId=Number(e.target.value);refreshBoard();};
@@ -215,22 +283,23 @@ function taskFields(t,locked=''){
   const names=[...new Set(['Unassigned',...state.members.map(m=>m.name),t.assignee||'Unassigned'])];
   return `<label>Task name<input name="title" value="${escapeHtml(t.title||'')}" placeholder="What needs to get done?" required maxlength="240" ${locked||'autofocus'}></label>
   <label>Description<textarea name="description" placeholder="Details, context or acceptance criteria" ${locked}>${escapeHtml(t.description||'')}</textarea></label>
-  <div class="form-two"><label>Group<select name="columnId">${state.columns.map(c=>option(c.id,c.name,t.columnId===c.id)).join('')}</select></label><label>Priority<select name="priority">${PRIORITIES.map(p=>option(p,titleCase(p),(t.priority||'MEDIUM')===p)).join('')}</select></label></div>
+  <div class="form-two"><label>Group<select name="columnId">${boardColumns(t.boardId).map(c=>option(c.id,c.name,t.columnId===c.id)).join('')}</select></label><label>Priority<select name="priority">${PRIORITIES.map(p=>option(p,titleCase(p),(t.priority||'MEDIUM')===p)).join('')}</select></label></div>
   <div class="form-two"><label>Assignee<select name="assignee">${names.map(n=>option(n,n,(t.assignee||'Unassigned')===n)).join('')}</select></label><label>Due date<input type="date" name="dueDate" value="${t.dueDate||''}"></label></div>
   <details class="repeat-box" ${repeats(t)?'open':''}><summary>Repeat and reminder</summary>
     <div class="form-two"><label>Repeat<select name="recurrenceType">${[['NONE','Does not repeat'],['DAILY','Daily'],['WEEKLY','Weekly'],['MONTHLY','Monthly'],['YEARLY','Yearly']].map(([v,l])=>option(v,l,(t.recurrenceType||'NONE')===v)).join('')}</select></label><label>Every<input type="number" name="recurrenceInterval" min="1" max="365" value="${t.recurrenceInterval||1}"></label></div>
     <div class="form-two"><label>Repeat until<input type="date" name="recurrenceEndDate" value="${t.recurrenceEndDate||''}"></label></div>
     <label class="check"><input type="checkbox" name="reminderEnabled" ${t.reminderEnabled!==false?'checked':''}> Remind the assignee one day before</label>
-    <p class="fine-print">The next task is created when this one moves to a Done, Completed or Closed group.</p></details>`;
+    <p class="fine-print">The next task is created when this one is done, which means it reaches the last group of the board, or one named Done, Completed or Closed.</p></details>`;
 }
 const taskBody=f=>({...f,columnId:Number(f.columnId),recurrenceInterval:Number(f.recurrenceInterval||1),reminderEnabled:f.reminderEnabled==='on'});
-function openTaskForm(columnId){formModal('New task',taskFields({columnId}),'Create task',async f=>{const t=await api(`/boards/${state.boardId}/tasks`,'POST',taskBody(f));state.focusTask=t.id;toast('Task created.');return()=>showView('board');});}
+function openTaskForm(columnId){const {boardId}=state.columns.find(c=>c.id===columnId);formModal(onBoard('New task',boardId),taskFields({columnId,boardId}),'Create task',async f=>{const t=await api(`/boards/${boardId}/tasks`,'POST',taskBody(f));state.focusTask=t.id;toast('Task created.');return()=>showView('board');});}
 async function newTask(){
   if(!state.boardId)return toast('Create a board first.','error');
   const column=Number(document.activeElement?.closest?.('.column')?.dataset.col)||undefined;
-  if(state.view!=='board'||!state.columns.length)await showView('board');
-  if(!state.columns.length)return toast('Add a group to this board first.','error');
-  openTaskForm(column??state.columns[0].id);
+  if(state.view!=='board'||!boardColumns(state.boardId).length)await showView('board');
+  const columns=boardColumns(state.boardId);
+  if(!columns.length)return toast('Add a group to this board first.','error');
+  openTaskForm(column??columns[0].id);
 }
 async function deleteTask(id,title){if(!await confirmAction(`Delete “${title}” with its comments and files?`))return;await attempt(async()=>{await api(`/tasks/${id}`,'DELETE');if($('#modal').open)closeModal();await refreshBoard();toast('Task deleted.');});}
 async function openTask(id){return attempt(async()=>{
@@ -239,7 +308,7 @@ async function openTask(id){return attempt(async()=>{
   for(const field of ['title','description']){try{await api(`/tasks/${id}/locks`,'POST',{field});state.locks.push(field);}catch{locked='disabled';}}
   showModal(task.title,`${locked?'<div class="alert info">Someone else is editing this task, so its name and description are read-only for now.</div>':''}
   <form id="detailForm" class="form">${taskFields(task,locked)}<div class="modal-footer"><button type="button" class="btn btn-danger left" data-cmd="dialog.delete" id="deleteTask">Delete task</button><button type="button" class="btn btn-secondary" data-close>Close</button><button class="btn btn-primary" type="submit">Save task</button></div></form>
-  <div class="detail-section"><h3>Checklist</h3><div id="checklistRows"></div><form id="checklistForm" class="inline-add"><input name="text" placeholder="Add a checklist item" aria-label="New checklist item" required><button class="btn btn-secondary" type="submit">Add</button></form></div>
+  <div class="detail-section"><h3>Subtasks</h3><div id="checklistRows"></div><form id="checklistForm" class="inline-add"><input name="text" placeholder="Add a subtask" aria-label="New subtask" required maxlength="255"><button class="btn btn-secondary" type="submit">Add</button></form></div>
   <div class="detail-section"><h3>Comments</h3><div id="commentRows"></div><form id="commentForm" class="inline-add"><input name="message" placeholder="Write a comment" aria-label="New comment" required maxlength="4000"><button class="btn btn-secondary" type="submit">Send</button></form></div>
   <div class="detail-section"><h3>Files</h3><div id="fileRows"></div><form id="taskFileForm" class="inline-add"><input type="file" name="file" aria-label="File to attach" required><button class="btn btn-secondary" type="submit">Upload</button></form><p class="fine-print">Up to 20 MB each. Only people in this workspace can open them.</p></div>
   <div class="detail-section"><h3>History</h3><div id="taskHistory"></div></div>`);
@@ -255,11 +324,19 @@ async function openTask(id){return attempt(async()=>{
 async function loadTaskActivity(id){
   const [items,comments,files,lifecycle]=await Promise.all(['checklist','comments','attachments','history'].map(p=>api(`/tasks/${id}/${p}`)));
   if(state.taskId!==id||!$('#checklistRows'))return;
-  $('#checklistRows').innerHTML=items.map(i=>`<label class="checklist-row ${i.completed?'done':''}"><input type="checkbox" data-check="${i.id}" ${i.completed?'checked':''}><span>${escapeHtml(i.text)}</span></label>`).join('');
-  $$('[data-check]').forEach(c=>c.onchange=()=>attempt(async()=>{await api(`/checklist/${c.dataset.check}`,'PATCH',{completed:c.checked});c.closest('label').classList.toggle('done',c.checked);}));
+  $('#checklistRows').innerHTML=items.map(i=>`<div class="checklist-row ${i.completed?'done':''}" data-subtask="${i.id}"><input type="checkbox" aria-label="Done: ${escapeHtml(i.text)}" ${i.completed?'checked':''}><textarea rows="1" maxlength="255" aria-label="Subtask" title="Edit subtask">${escapeHtml(i.text)}</textarea><button type="button" class="icon-btn" aria-label="Remove subtask ${escapeHtml(i.text)}" title="Remove subtask">${icon('trash')}</button></div>`).join('');
+  $$('[data-subtask]').forEach(bindSubtask);
   $('#commentRows').innerHTML=comments.map(c=>`<div class="comment-row"><b>${escapeHtml(c.authorName)}</b><small>${new Date(c.createdAt).toLocaleString()}</small><p>${escapeHtml(c.message)}</p></div>`).join('');
   $('#fileRows').innerHTML=files.map(f=>`<a class="attachment-link" href="/api/files/task/${f.id}">${icon('download')}${escapeHtml(f.originalName)} (${(f.size/1048576).toFixed(1)} MB)</a>`).join('');
   $('#taskHistory').innerHTML=renderLifecycle(lifecycle);decorateShortcuts($('#taskHistory'));
+}
+/** Ticking, renaming and removing leave the other rows alone, so nothing being typed is lost. */
+function bindSubtask(row){
+  const path='/checklist/'+row.dataset.subtask,box=row.querySelector('input'),text=row.querySelector('textarea');let saved=text.value;
+  box.onchange=()=>attempt(async()=>{const wanted=box.checked;box.checked=!wanted;await api(path,'PATCH',{completed:wanted});box.checked=wanted;row.classList.toggle('done',wanted);});
+  text.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();text.blur();}};
+  text.onchange=async()=>{const item=await attempt(()=>api(path,'PATCH',{text:text.value.replace(/\s+/g,' ')}));if(item)saved=item.text;text.value=saved;};
+  row.querySelector('button').onclick=()=>attempt(async()=>{await api(path,'DELETE');row.remove();$('#checklistForm input')?.focus();});
 }
 function releaseTaskLocks(){
   clearInterval(state.lockRenewal);state.lockRenewal=null;
@@ -280,13 +357,14 @@ function moveCalendar(months){state.calendarMonth=months===0?startOfMonth():star
 
 // ---- Activity
 function updateLogDownloads(){const board=$('#historyBoard').value;['task','column'].forEach(by=>{$(`#download-${by}-logs`).href=`/api/history/export?by=${by}${board?'&boardId='+board:''}`;});}
-$('#historyBoard').onchange=updateLogDownloads;
+$('#historyBoard').onchange=()=>loadHistory();
 const historyIcon=action=>icon({TASK_CREATED:'plus',TASK_UPDATED:'edit',TASK_MOVED:'move',TASK_REORDERED:'move',TASK_DELETED:'trash',BOARD_DELETED:'trash',COLUMN_DELETED:'trash',COMMENT_ADDED:'comment',RECURRING_TASK_CREATED:'repeat',ATTACHMENT_ADDED:'download'}[action]||(action.startsWith('CHECKLIST')?'check':'board'));
 const historyItem=(e,extra='')=>`<article class="history-item" ${extra?'data-row tabindex="0"':''}>${historyIcon(e.action)}<div class="history-copy"><b>${escapeHtml(e.actorName)}</b> ${escapeHtml(e.description)}${renderChanges(e.changes)}<div><small>${new Date(e.createdAt).toLocaleString()}</small></div></div>${extra}</article>`;
 async function loadHistory(){return attempt(async()=>{
   const picker=$('#historyBoard'),chosen=picker.value;picker.innerHTML='<option value="">All boards</option>'+state.boards.map(b=>option(b.id,b.name,String(b.id)===chosen)).join('');updateLogDownloads();
-  const items=await api('/history');
-  $('#historyTimeline').innerHTML=items.map(e=>historyItem(e,e.taskId?`<button class="text-link" data-primary data-task-history="${e.taskId}">Task history</button>`:'')).join('')||empty('No activity yet. Changes to tasks and comments will appear here.');
+  const board=picker.value,items=await api('/history'+(board?'?boardId='+board:''));
+  if(picker.value!==board)return; // Another board was chosen while this one loaded.
+  $('#historyTimeline').innerHTML=items.map(e=>historyItem(e,e.taskId?`<button class="text-link" data-primary data-task-history="${e.taskId}">Task history</button>`:'')).join('')||empty(board?'No activity on this board yet.':'No activity yet. Changes to tasks and comments will appear here.');
   $$('[data-task-history]').forEach(b=>b.onclick=()=>attempt(async()=>{const l=await api(`/tasks/${b.dataset.taskHistory}/history`);showModal(l.title||'Deleted task',renderLifecycle(l));}));
 });}
 function formatDuration(seconds){const m=Math.floor(seconds/60),h=Math.floor(m/60),d=Math.floor(h/24);if(d)return d+'d'+(h%24?` ${h%24}h`:'');if(h)return h+'h'+(m%60?` ${m%60}m`:'');return m?m+'m':'under 1m';}
@@ -316,20 +394,29 @@ async function loadAnalytics(){return attempt(async()=>{const d=await api('/anal
 function renderBars(selector,rows){const max=Math.max(1,...rows.map(r=>r[1]));$(selector).innerHTML=rows.map(([k,v])=>`<div class="bar-row"><span class="bar-label" title="${escapeHtml(k)}">${escapeHtml(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${v/max*100}%"></div></div><span class="bar-value">${v}</span></div>`).join('')||empty('No tasks yet.');}
 async function loadMembers(){return attempt(async()=>{
   state.members=await api('/members');$('#memberCount').textContent=state.members.length+(state.members.length===1?' person':' people');
-  $('#memberRows').innerHTML=state.members.map(m=>`<tr data-row tabindex="0"><td><div class="person-cell">${avatar(m.name,m.avatarColor)}<span><b>${escapeHtml(m.name)}</b><small>${escapeHtml([m.jobTitle,m.email].filter(Boolean).join(', '))}</small></span></div></td><td><span class="chip">${titleCase(escapeHtml(m.role))}</span></td><td>${new Date(m.joinedAt).toLocaleDateString()}</td><td>${m.role==='OWNER'||!isAdmin()?'':`<button class="text-link" data-primary data-member-role="${m.id}">Change role</button> <button class="text-link danger" data-danger data-remove-member="${m.id}">Remove</button>`}</td></tr>`).join('');
+  $('#memberRows').innerHTML=state.members.map(m=>`<tr data-row tabindex="0"><td><div class="person-cell">${avatar(m.name,m.avatarColor)}<span><b>${escapeHtml(m.name)}</b><small>${escapeHtml([m.jobTitle,m.email].filter(Boolean).join(', '))}</small></span></div></td><td><span class="chip">${escapeHtml(roleName(m.role))}</span></td><td>${new Date(m.joinedAt).toLocaleDateString()}</td><td>${m.role==='OWNER'||!isAdmin()?'':`<button class="text-link" data-primary data-member-role="${m.id}">Change role</button> <button class="text-link danger" data-danger data-remove-member="${m.id}">Remove</button>`}</td></tr>`).join('');
   const member=id=>state.members.find(m=>m.id===Number(id));
   $$('[data-member-role]').forEach(b=>b.onclick=()=>{const m=member(b.dataset.memberRole);formModal(`Change role for ${m.name}`,`<label>Role<select name="role" autofocus>${roleOptions(m.role)}</select></label>`,'Save role',async f=>{await api(`/members/${m.id}`,'PATCH',f);toast('Role updated.');return loadMembers;});});
   $$('[data-remove-member]').forEach(b=>b.onclick=async()=>{const m=member(b.dataset.removeMember);if(await confirmAction(`Remove ${m.name} from this workspace?`,'Remove'))attempt(async()=>{await api(`/members/${m.id}`,'DELETE');await loadMembers();toast('Person removed.');});});
 });}
-const roleOptions=chosen=>['MEMBER','MANAGER','ADMIN'].map(r=>option(r,titleCase(r),r===chosen)).join('');
+const roleOptions=chosen=>['MEMBER','MANAGER','ADMIN'].map(r=>option(r,roleName(r),r===chosen)).join('');
 function openMemberForm(){formModal('Add a person',`<div class="form-two"><label>Full name<input name="name" required minlength="2" autofocus></label><label>Role<select name="role">${roleOptions('MEMBER')}</select></label></div><label>Email address<input name="email" type="email" required></label><label>First password<input name="password" type="password" minlength="10" required autocomplete="new-password"><small>At least 10 characters. Share it with them privately; they can change it from their profile.</small></label>`,'Add person',async f=>{await api('/members','POST',f);toast('Person added.');return()=>showView('team');});}
 
 // ---- Billing, support
 const money=paise=>'₹'+(paise/100).toFixed(2);
+const price=p=>'₹'+(p.pricePaise/100).toLocaleString('en-IN',{minimumFractionDigits:p.pricePaise%100?2:0});
+/** Validity dates always read like 05 Jan 2027, whatever the browser's language. */
+const validDate=d=>{const x=new Date(d);return `${String(x.getDate()).padStart(2,'0')} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[x.getMonth()]} ${x.getFullYear()}`;};
+const upTo=(limit,one,many)=>limit==null?`Unlimited ${many}`:`Up to ${limit} ${limit===1?one:many}`;
+const used=(n,limit,one,many)=>limit==null?`${n} ${n===1?one:many}`:`${n} of ${limit} ${limit===1?one:many}`;
+const setupRoles=p=>p.managersSetUpBoards&&p.employeesSetUpBoards?'Everyone':['Tech admins',p.managersSetUpBoards&&'managers',p.employeesSetUpBoards&&'employees'].filter(Boolean).join(' and ');
 async function loadBilling(){return attempt(async()=>{
   const [b,payments]=await Promise.all([api('/billing'),api('/billing/payments')]);const trial=b.status==='TRIAL';
-  $('#billingStatus').textContent=b.hasAccess?(trial?'Trial':'Active'):'Access paused';$('#billingPlan').textContent=trial?'30-day trial':titleCase(b.plan)+' plan';
-  $('#billingDetails').textContent=trial?`Your trial ends on ${new Date(b.trialEndsAt).toLocaleDateString()}. Choose a plan to keep editing after that.`:b.paidThrough?'Paid until '+new Date(b.paidThrough).toLocaleDateString()+'.':'';
+  $('#billingStatus').textContent=b.hasAccess?(trial?'Trial':'Active'):'Access paused';$('#billingPlan').textContent=trial?'30-day trial':b.limits.name+' plan';
+  $('#billingDetails').textContent=(!b.validUntil?'':b.hasAccess?`Valid until ${validDate(b.validUntil)}.`:`${b.status==='SUSPENDED'?'Paused':`Ended on ${validDate(b.validUntil)}`}. Buy a plan below to keep editing.`)+(b.upcomingPlan?` The ${b.upcomingPlan} plan is paid for and follows, valid until ${validDate(b.upcomingUntil)}.`:b.hasAccess&&!trial?' You keep these limits until then. A plan you buy now starts after that.':'');
+  $('#billingDetails').textContent+=` You use ${used(b.people,b.limits.maxPeople,'person','people')} and ${used(b.boards,b.limits.maxBoards,'board','boards')}.`;
+  $('#planList').innerHTML=b.plans.map((p,i)=>`<article class="panel plan-card"><h2>${escapeHtml(p.name)}</h2><p>${escapeHtml(p.description)}</p><div class="plan-price">${price(p)} <small>per workspace, per month</small></div><ul><li>${upTo(p.maxPeople,'person','people')}</li><li>${upTo(p.maxBoards,'board','boards')}</li><li>${setupRoles(p)} can change boards and groups</li></ul><button class="btn btn-primary btn-wide" data-plan="${escapeHtml(p.planKey)}">Choose ${escapeHtml(p.name)}${i<2?`<kbd class="hint" aria-hidden="true">${i+1}</kbd>`:''}</button></article>`).join('')||empty('No plans are on sale right now.');
+  $$('[data-plan]').forEach(x=>x.onclick=()=>checkout(x.dataset.plan));
   $('#billingDays').textContent=trial?b.daysRemaining:'';$('#billingDaysLabel').textContent=trial?'days left':'';
   $('#paymentHistoryRows').innerHTML=payments.length?`<div class="table-scroll"><table class="data-table"><thead><tr><th>Plan</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>${payments.map(p=>`<tr><td>${titleCase(escapeHtml(p.plan))}</td><td>${money(p.amountPaise)}</td><td>${titleCase(escapeHtml(p.status))}</td><td>${new Date(p.createdAt).toLocaleDateString()}</td></tr>`).join('')}</tbody></table></div>`:empty('No payments yet.');
 });}
@@ -337,7 +424,7 @@ async function checkout(plan){return attempt(async()=>{
   const order=await api('/billing/checkout','POST',{plan});
   await new Promise((ok,fail)=>{const s=document.createElement('script');s.src='https://checkout.razorpay.com/v1/checkout.js';s.onload=ok;s.onerror=()=>fail(new Error('Could not load Razorpay checkout. Check your connection.'));document.head.append(s);});
   new Razorpay({key:order.keyId,amount:order.amount,currency:order.currency,name:order.name,description:order.description,order_id:order.orderId,theme:{color:'#0d6b5f'},modal:{ondismiss:()=>toast('Checkout closed.','error')},
-    handler:r=>attempt(async()=>{await api('/billing/verify','POST',{orderId:r.razorpay_order_id,paymentId:r.razorpay_payment_id,signature:r.razorpay_signature});toast('Payment verified. Your plan is active.');await loadBilling();})}).open();
+    handler:r=>attempt(async()=>{const done=await api('/billing/verify','POST',{orderId:r.razorpay_order_id,paymentId:r.razorpay_payment_id,signature:r.razorpay_signature});toast(done.message);await loadBilling();})}).open();
 });}
 async function loadTickets(){return attempt(async()=>{
   state.tickets=await api('/support');const owner=state.me.platformRole==='PLATFORM_OWNER';
@@ -351,15 +438,37 @@ function openTicketFiles(id){
 }
 
 // ---- Platform console
+function openPlanForm(plan){
+  const p=plan||{name:'',description:'',maxPeople:null,maxBoards:null,managersSetUpBoards:true,employeesSetUpBoards:false,onSale:true},trial=p.planKey==='TRIAL';
+  const tick=(name,label,on)=>`<label class="check-line"><input type="checkbox" name="${name}" ${on?'checked':''}><span>${label}</span></label>`;
+  formModal(plan?`Edit ${p.name}`:'New plan',`<label>Plan name<input name="name" value="${escapeHtml(p.name)}" required minlength="2" maxlength="60" autofocus></label><label>Description<input name="description" value="${escapeHtml(p.description)}" maxlength="300"></label>
+    ${trial?'':`<label>Price per month, in rupees<input name="price" type="number" min="1" max="1000000" step="0.01" value="${p.pricePaise?p.pricePaise/100:''}" required></label>`}
+    <div class="form-two"><label>People allowed<input name="maxPeople" type="number" min="1" max="999999" value="${p.maxPeople??''}" placeholder="No limit"></label><label>Boards allowed<input name="maxBoards" type="number" min="1" max="999999" value="${p.maxBoards??''}" placeholder="No limit"></label></div>
+    <fieldset class="check-list"><legend>Who can create, change and delete boards and groups</legend><p class="fine-print">Tech admins always can. Everyone can still work on tasks.</p>${tick('managersSetUpBoards','Managers',p.managersSetUpBoards)}${tick('employeesSetUpBoards','Employees',p.employeesSetUpBoards)}</fieldset>
+    ${trial?'':tick('onSale','On sale: companies can choose this plan',p.onSale)}`,plan?'Save plan':'Create plan',async f=>{
+      for(const box of ['managersSetUpBoards','employeesSetUpBoards','onSale'])f[box]=box in f;
+      await api('/platform/plans'+(plan?'/'+plan.id:''),plan?'PUT':'POST',f);toast(plan?'Plan saved.':'Plan created.');return loadPlatform;});
+}
+function openAssignForm(w,plans){
+  const month=new Date(),today=isoDate(month);month.setMonth(month.getMonth()+1);
+  formModal(`Set plan for ${w.name}`,`<p>${escapeHtml(w.plan)}${w.validUntil?`, valid until ${validDate(w.validUntil)}`:''}. The plan you choose replaces it now.</p>
+    <label>Plan<select name="plan" autofocus>${plans.filter(p=>p.planKey!=='TRIAL').map(p=>option(p.planKey,`${p.name}, ${price(p)} per month${p.onSale?'':' (hidden)'}`,p.name===w.plan)).join('')}</select></label>
+    <div class="form-two"><label>Valid until<input name="validUntil" type="date" min="${today}" value="${isoDate(month)}" required><small id="assignDate"></small></label><label>Amount received, in rupees<input name="amount" type="number" min="0" max="1000000" step="0.01" placeholder="0"><small>Cash or bank transfer. Shown in payments.</small></label></div>`,'Set plan',async f=>{
+      const r=await api(`/platform/workspaces/${w.id}/plan`,'PUT',f);toast(`${w.name} has ${r.plan} until ${validDate(r.validUntil)}.`);return loadPlatform;});
+  const date=$('#modalForm').elements.validUntil,show=()=>{$('#assignDate').textContent=date.value?validDate(date.value+'T00:00:00'):'';};date.oninput=show;show();
+}
 async function loadPlatform(){return attempt(async()=>{
-  const [p,payments,workspaces,users]=await Promise.all(['overview','payments','workspaces','users'].map(x=>api('/platform/'+x)));
+  const [p,payments,workspaces,users,plans]=await Promise.all(['overview','payments','workspaces','users','plans'].map(x=>api('/platform/'+x)));
   $('#platformUsers').textContent=p.users;$('#platformWorkspaces').textContent=p.workspaces;$('#platformTrials').textContent=p.trials;$('#platformTickets').textContent=p.openTickets;
   const day=d=>new Date(d).toLocaleDateString(),none=(n,t)=>`<tr><td colspan="${n}" class="table-empty">${t}</td></tr>`;
-  $('#platformWorkspaceRows').innerHTML=workspaces.map(w=>`<tr><td><b>${escapeHtml(w.name)}</b><br><small>#${w.id}</small></td><td>${escapeHtml(w.ownerName)}<br><small>${escapeHtml(w.ownerEmail)}</small></td><td>${titleCase(escapeHtml(w.plan))}</td><td><span class="chip ${w.hasAccess?'good':''}">${titleCase(escapeHtml(w.status))}${w.hasAccess?'':', no access'}</span></td><td>${day(w.trialEndsAt)}</td></tr>`).join('')||none(5,'No workspaces.');
+  $('#platformWorkspaceRows').innerHTML=workspaces.map(w=>`<tr><td><b>${escapeHtml(w.name)}</b><br><small>${escapeHtml(w.code||'#'+w.id)}</small></td><td>${escapeHtml(w.ownerName)}<br><small>${escapeHtml(w.ownerEmail)}</small></td><td>${escapeHtml(w.plan)}</td><td><span class="chip ${w.hasAccess?'good':''}">${titleCase(escapeHtml(w.status))}${w.hasAccess?'':', no access'}</span></td><td class="nowrap">${w.validUntil?validDate(w.validUntil):'–'}</td><td><button class="text-link" data-primary data-set-plan="${w.id}">Set plan</button></td></tr>`).join('')||none(6,'No workspaces.');
+  $$('[data-set-plan]').forEach(b=>b.onclick=()=>openAssignForm(workspaces.find(w=>w.id===Number(b.dataset.setPlan)),plans.map(x=>x.plan)));
+  $('#platformPlanRows').innerHTML=plans.map(({plan:x,companies})=>`<tr data-row tabindex="0"><td><b>${escapeHtml(x.name)}</b><br><small>${escapeHtml(x.description)}</small></td><td>${x.pricePaise?price(x):'Free'}</td><td>${x.maxPeople??'No limit'}</td><td>${x.maxBoards??'No limit'}</td><td>${setupRoles(x)}</td><td>${companies}</td><td><span class="chip ${x.onSale?'good':''}">${x.planKey==='TRIAL'?'New companies':x.onSale?'On sale':'Hidden'}</span></td><td><button class="text-link" data-primary data-edit-plan="${x.id}">Edit</button></td></tr>`).join('');
+  $$('[data-edit-plan]').forEach(b=>b.onclick=()=>openPlanForm(plans.find(x=>x.plan.id===Number(b.dataset.editPlan)).plan));
   $('#platformUserRows').innerHTML=users.map(u=>`<tr data-row tabindex="0"><td><b>${escapeHtml(u.name)}</b><br><small>${escapeHtml(u.email)}</small></td><td>${titleCase(escapeHtml(u.platformRole))}</td><td>${day(u.createdAt)}</td><td><span class="chip ${u.enabled?'good':''}">${u.enabled?'Enabled':'Disabled'}</span></td><td>${u.platformRole==='PLATFORM_OWNER'?'Protected':`<button class="text-link" data-primary data-user-enabled="${u.id}" data-enabled="${u.enabled}">${u.enabled?'Disable':'Enable'}</button>`}</td></tr>`).join('')||none(5,'No accounts.');
   $('#platformPaymentRows').innerHTML=payments.map(r=>`<tr data-row tabindex="0"><td>#${r.workspaceId}</td><td>${titleCase(escapeHtml(r.plan))}</td><td>${money(r.amountPaise)}</td><td><span class="chip">${titleCase(escapeHtml(r.status))}</span></td><td>${day(r.createdAt)}</td><td>${r.status==='PAID'?`<button class="text-link danger" data-primary data-refund="${r.id}">Refund</button>`:''}</td></tr>`).join('')||none(6,'No payments.');
   $$('[data-user-enabled]').forEach(b=>b.onclick=async()=>{const on=b.dataset.enabled!=='true',word=on?'Enable':'Disable';if(await confirmAction(`${word} this account?`,word))attempt(async()=>{await api(`/platform/users/${b.dataset.userEnabled}`,'PATCH',{enabled:on});await loadPlatform();toast(`Account ${on?'enabled':'disabled'}.`);});});
-  $$('[data-refund]').forEach(b=>b.onclick=async()=>{if(await confirmAction('Send a full refund for this payment through Razorpay? The workspace plan will be suspended.','Refund'))attempt(async()=>{await api(`/platform/payments/${b.dataset.refund}/refund`,'POST',{});await loadPlatform();toast('Refund accepted by Razorpay.');});});
+  $$('[data-refund]').forEach(b=>b.onclick=async()=>{if(await confirmAction('Send a full refund for this payment through Razorpay? The company loses the plan this payment bought.','Refund'))attempt(async()=>{await api(`/platform/payments/${b.dataset.refund}/refund`,'POST',{});await loadPlatform();toast('Refund accepted by Razorpay.');});});
 });}
 
 // ---- Live updates
@@ -369,14 +478,19 @@ function setupRealtime(){
   const sock=new SockJS('/ws');state.stomp=Stomp.over(sock);state.stomp.debug=()=>{};
   const lost=()=>show('Offline');
   state.stomp.connect({},()=>{show('Live',true);
-    state.workspaceSubscription=state.stomp.subscribe(`/topic/workspaces/${state.me.workspace.id}`,async()=>{await loadBoards();if(['board','overview'].includes(state.view))VIEWS[state.view]();});
-    subscribeBoard();},lost);
+    state.workspaceSubscription=state.stomp.subscribe(`/topic/workspaces/${state.me.workspace.id}`,async()=>{await loadBoards();liveRefresh();});
+    subscribeBoards();},lost);
 }
-function subscribeBoard(){
-  if(!state.stomp?.connected||!state.boardId||state.subscription?.board===state.boardId)return;
-  state.subscription?.unsubscribe();
-  state.subscription=state.stomp.subscribe(`/topic/boards/${state.boardId}`,()=>{if(['board','overview'].includes(state.view))VIEWS[state.view]();setTimeout(loadNotifications,1500);});
-  state.subscription.board=state.boardId;
+/** Reloads what is on screen after someone changes it, but never redraws the board in the middle of a drag. */
+function liveRefresh(){
+  if(state.dragged||state.draggedColumn){state.refreshAfterDrag=true;return;}
+  if(['board','overview'].includes(state.view))VIEWS[state.view]();
+}
+/** Listens to every board on screen, and to no other. */
+function subscribeBoards(){
+  if(!state.stomp?.connected)return;
+  for(const [id,subscription] of state.subscriptions)if(!state.boardIds.includes(id)){subscription.unsubscribe();state.subscriptions.delete(id);}
+  for(const id of state.boardIds)if(!state.subscriptions.has(id))state.subscriptions.set(id,state.stomp.subscribe(`/topic/boards/${id}`,()=>{liveRefresh();setTimeout(loadNotifications,1500);}));
 }
 
 // ---- Shell

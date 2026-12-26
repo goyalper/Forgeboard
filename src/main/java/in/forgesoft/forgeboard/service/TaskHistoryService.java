@@ -112,7 +112,9 @@ public class TaskHistoryService {
         String title = task != null ? task.getTitle()
                 : events.stream().map(TaskHistoryService::newTitle).filter(Objects::nonNull).reduce((a, b) -> b).orElse(null);
         String currentGroup = task == null ? null : groupName(task.getColumnId());
-        Instant completedAt = last != null && isDoneGroup(last.group()) ? last.enteredAt() : null;
+        // A deleted task no longer has a group, so only the recorded name can tell.
+        boolean done = last != null && (task != null ? columns.isDone(task.getColumnId()) : isDoneGroup(last.group()));
+        Instant completedAt = done ? last.enteredAt() : null;
         return new Lifecycle(taskId, title, task == null, createdAt, completedAt, currentGroup, complete, stages, events);
     }
 

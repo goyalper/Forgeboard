@@ -3,11 +3,19 @@ import in.forgesoft.forgeboard.domain.*; import in.forgesoft.forgeboard.repo.*; 
 import jakarta.servlet.http.*; import org.springframework.security.core.annotation.AuthenticationPrincipal; import org.springframework.web.server.ResponseStatusException; import org.springframework.beans.factory.ObjectProvider; import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository; import org.springframework.security.crypto.password.PasswordEncoder; import org.springframework.stereotype.Controller; import org.springframework.transaction.annotation.Transactional; import org.springframework.ui.Model; import org.springframework.web.bind.annotation.*;
 @Controller
 public class AuthController {
- private final AppUserRepository users; private final AccountService accounts; private final PasswordEncoder encoder; private final SignInService signIn; private final TwoFactorService twoFactor; private final ActivityNotifier notifier; private final boolean googleEnabled;
- public AuthController(AppUserRepository u,AccountService a,PasswordEncoder e,SignInService s,TwoFactorService t,ActivityNotifier n,ObjectProvider<ClientRegistrationRepository> googleClient){users=u;accounts=a;encoder=e;signIn=s;twoFactor=t;notifier=n;googleEnabled=googleClient.getIfAvailable()!=null;}
+ private final AppUserRepository users; private final AccountService accounts; private final PasswordEncoder encoder; private final SignInService signIn; private final TwoFactorService twoFactor; private final ActivityNotifier notifier; private final CompanyCodes codes; private final boolean googleEnabled;
+ public AuthController(AppUserRepository u,AccountService a,PasswordEncoder e,SignInService s,TwoFactorService t,ActivityNotifier n,CompanyCodes c,ObjectProvider<ClientRegistrationRepository> googleClient){users=u;accounts=a;encoder=e;signIn=s;twoFactor=t;notifier=n;codes=c;googleEnabled=googleClient.getIfAvailable()!=null;}
  @ModelAttribute("googleEnabled") public boolean googleEnabled(){return googleEnabled;}
- @GetMapping("/login") public String login(@AuthenticationPrincipal AppUser signedIn){return signedIn==null?"login":"redirect:/";}
- @GetMapping("/register") public String register(@AuthenticationPrincipal AppUser signedIn){return signedIn==null?"register":"redirect:/";}
+ @GetMapping("/login") public String login(@AuthenticationPrincipal AppUser signedIn,@RequestParam(required=false) String company,HttpServletRequest request,Model model){
+  if(signedIn!=null)return "redirect:/";
+  LoginTarget target=LoginTarget.from(request);LoginMode mode=target.mode();Workspace found=codes.find(target.company()).orElse(null);
+  boolean ready=mode!=null&&(!mode.isForCompany()||found!=null||(mode==LoginMode.ADMIN&&request.getParameterMap().containsKey("nocode")));
+  if(ready)new LoginTarget(mode,found==null?"":found.getCompanyCode()).remember(request.getSession());else LoginTarget.forget(request.getSession(false));
+  model.addAttribute("modes",LoginMode.values());model.addAttribute("mode",mode);model.addAttribute("company",found);model.addAttribute("ready",ready);
+  model.addAttribute("companyUnknown",found==null&&company!=null&&!company.isBlank());
+  return "login";
+ }
+ @GetMapping("/register") public String register(@AuthenticationPrincipal AppUser signedIn,HttpServletRequest request){LoginTarget.forget(request.getSession(false));return signedIn==null?"register":"redirect:/";}
  @GetMapping("/login/verify") public String verify(HttpServletRequest request){return signIn.awaitingCode(request.getSession(false)).isPresent()?"verify":"redirect:/login";}
  @PostMapping("/login/verify") public String verifyCode(@RequestParam String code,HttpServletRequest request,HttpServletResponse response,Model model){
   AppUser user=signIn.awaitingCode(request.getSession(false)).orElse(null);

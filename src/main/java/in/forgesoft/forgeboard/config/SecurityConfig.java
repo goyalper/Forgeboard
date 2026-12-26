@@ -16,7 +16,7 @@ public class SecurityConfig {
    .exceptionHandling(e->e.authenticationEntryPoint((req,res,ex)->{if(req.getRequestURI().startsWith(req.getContextPath()+"/api/")){res.setStatus(401);res.setContentType("application/json");res.getWriter().write("{\"error\":\"Please sign in again.\"}");}else loginPage.commence(req,res,ex);}))
    .authorizeHttpRequests(a->a.requestMatchers("/css/**","/js/**","/images/**","/login","/login/verify","/register","/api/health").permitAll().anyRequest().authenticated())
    .csrf(c->c.csrfTokenRepository(csrf).csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()).ignoringRequestMatchers("/ws", "/ws/**"))
-   .formLogin(f->f.loginPage("/login").successHandler(google::onPasswordSuccess).permitAll())
+   .formLogin(f->f.loginPage("/login").successHandler(google::onPasswordSuccess).failureHandler(google::onPasswordFailure).permitAll())
    .logout(l->l.logoutSuccessUrl("/login?logout").invalidateHttpSession(true).deleteCookies("JSESSIONID","XSRF-TOKEN")).build();
  }
 }

@@ -1,6 +1,5 @@
 package in.forgesoft.forgeboard.service;
 
-import in.forgesoft.forgeboard.domain.BoardColumn;
 import in.forgesoft.forgeboard.domain.Task;
 import in.forgesoft.forgeboard.repo.ColumnRepository;
 import in.forgesoft.forgeboard.repo.TaskRepository;
@@ -31,8 +30,7 @@ public class TaskReminderScheduler {
     public void sendTomorrowDueReminders() {
         LocalDate tomorrow = LocalDate.now(zoneId).plusDays(1);
         for (Task task : tasks.findByReminderEnabledTrueAndDueDate(tomorrow)) {
-            boolean done = task.getColumnId() != null && columns.findById(task.getColumnId()).filter(BoardColumn::isDone).isPresent();
-            if (!done) notifier.dueTomorrow(task);
+            if (!columns.isDone(task.getColumnId())) notifier.dueTomorrow(task);
         }
     }
 }

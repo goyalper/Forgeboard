@@ -136,4 +136,20 @@ class TaskHistoryTest extends ApiTestBase {
     void unknownExportTypeIsRejected() throws Exception {
         assertEquals(400, call(session, "GET", "/api/history/export?by=nonsense", null).getStatus());
     }
+
+    @Test
+    void activityCanBeFilteredByBoard() throws Exception {
+        var owner = signIn(register(), PASSWORD);
+        long first = firstBoard(owner);
+        long second = ok(owner, "POST", "/api/boards", Map.of("name", "Second")).get("id").asLong();
+        createTask(owner, first, Map.of("title", "On first"));
+        createTask(owner, second, Map.of("title", "On second"));
+        for (long id : new long[]{first, second}) {
+            var events = ok(owner, "GET", "/api/history?boardId=" + id, null);
+            assertFalse(events.isEmpty());
+            events.forEach(e -> assertEquals(id, e.get("boardId").asLong()));
+        }
+        var outsider = signIn(register(), PASSWORD);
+        assertEquals(404, call(outsider, "GET", "/api/history?boardId=" + first, null).getStatus());
+    }
 }

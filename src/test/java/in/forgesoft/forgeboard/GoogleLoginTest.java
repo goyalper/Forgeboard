@@ -167,6 +167,25 @@ class GoogleLoginTest extends ApiTestBase {
     }
 
     @Test
+    void googleOnACompanyScreenNeverCreatesACompanyAndChecksTheRole() throws Exception {
+        String subject = UUID.randomUUID().toString(), email = newEmail();
+        var stranger = new MockHttpSession();
+        mvc.perform(get("/login?as=admin&nocode").session(stranger));
+        assertEquals("/login?google_unknown&as=admin&nocode", google(stranger, subject, email, true));
+        assertFalse(users.existsByEmailIgnoreCase(email));
+
+        google(new MockHttpSession(), subject, email, true);
+        var wrong = new MockHttpSession();
+        mvc.perform(get("/login?as=owner").session(wrong));
+        assertEquals("/login?refused&as=owner", google(wrong, subject, email, true));
+        assertEquals(401, meStatus(wrong));
+        var right = new MockHttpSession();
+        mvc.perform(get("/login?as=admin&nocode").session(right));
+        assertEquals("/", google(right, subject, email, true));
+        assertEquals(200, meStatus(right));
+    }
+
+    @Test
     void unverifiedGoogleEmailIsRejected() throws Exception {
         String email = newEmail();
         var session = new MockHttpSession();

@@ -16,15 +16,17 @@ public class AccountService {
     private final BoardRepository boards;
     private final ColumnRepository columns;
     private final ActivityNotifier notifier;
+    private final CompanyCodes codes;
 
     public AccountService(AppUserRepository users, WorkspaceRepository workspaces, WorkspaceMemberRepository members,
-                          BoardRepository boards, ColumnRepository columns, ActivityNotifier notifier) {
+                          BoardRepository boards, ColumnRepository columns, ActivityNotifier notifier, CompanyCodes codes) {
         this.users = users;
         this.workspaces = workspaces;
         this.members = members;
         this.boards = boards;
         this.columns = columns;
         this.notifier = notifier;
+        this.codes = codes;
     }
 
     /** Saves a new user as the owner of a new workspace with a starter board. */
@@ -34,6 +36,7 @@ public class AccountService {
         Workspace workspace = new Workspace();
         workspace.setName(workspaceName);
         workspace.setOwnerId(user.getId());
+        codes.assign(workspace);
         workspace = workspaces.save(workspace);
         WorkspaceMember member = new WorkspaceMember();
         member.setWorkspaceId(workspace.getId());
@@ -77,6 +80,11 @@ public class AccountService {
         user.setPasswordHash(AppUser.NO_PASSWORD);
         user.setGoogleSubject(subject);
         return createWithWorkspace(user, displayName + "'s workspace");
+    }
+
+    /** Whether signing in with this Google identity would have to create a new account. */
+    public boolean isNewToGoogle(String subject, String email) {
+        return users.findByGoogleSubject(subject).isEmpty() && !users.existsByEmailIgnoreCase(email);
     }
 
     /** Connects Google to an account that was just opened with its password, if the emails match. */

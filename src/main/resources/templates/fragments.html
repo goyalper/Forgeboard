@@ -9,13 +9,33 @@
   <script>document.documentElement.dataset.theme=localStorage.getItem('forgeboard-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');</script>
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Hanken+Grotesk:wght@400..700&display=swap">
-  <link rel="stylesheet" href="/css/app.css?v=20261227">
+  <link rel="stylesheet" href="/css/app.css?v=20270104">
 </head>
 <body>
 <section th:fragment="showcase(title, text)" class="auth-showcase">
   <a class="brand" href="/"><span class="brand-mark">F</span><b>ForgeBoard</b></a>
   <div><h2 th:text="${title}">Title</h2><p th:text="${text}">Text</p></div>
-  <div class="mini-board" aria-hidden="true">
+  <div class="mini-board" aria-hidden="true" th:if="${mode?.key == 'owner'}">
+    <div><b>Companies</b><span class="p-MEDIUM">Trial ends this week</span><span class="p-LOW">New company joined</span></div>
+    <div><b>Payments</b><span class="p-LOW">Business plan paid</span><span class="p-HIGH">Refund to review</span></div>
+    <div><b>Support</b><span class="p-URGENT">Can't open a board</span></div>
+  </div>
+  <div class="mini-board" aria-hidden="true" th:if="${mode?.key == 'admin'}">
+    <div><b>Tech admins</b><span class="p-HIGH">Manage people and roles</span></div>
+    <div><b>Managers</b><span class="p-MEDIUM">Follow the team's work</span><span class="p-MEDIUM">Spot what is late</span></div>
+    <div><b>Employees</b><span class="p-LOW">See their own tasks</span><span class="p-LOW">Move work forward</span></div>
+  </div>
+  <div class="mini-board" aria-hidden="true" th:if="${mode?.key == 'manager'}">
+    <div><b>Late</b><span class="p-URGENT">Vendor contract</span></div>
+    <div><b>In progress</b><span class="p-HIGH">Site inspection</span><span class="p-MEDIUM">Monthly report</span></div>
+    <div><b>Unassigned</b><span class="p-LOW">Update the price list</span></div>
+  </div>
+  <div class="mini-board" aria-hidden="true" th:if="${mode?.key == 'employee'}">
+    <div><b>Today</b><span class="p-URGENT">Call the client back</span><span class="p-HIGH">Send the quotation</span></div>
+    <div><b>This week</b><span class="p-MEDIUM">Prepare the slides</span></div>
+    <div><b>Later</b><span class="p-LOW">Tidy shared files</span></div>
+  </div>
+  <div class="mini-board" aria-hidden="true" th:if="${mode == null}">
     <div><b>To do</b><span class="p-HIGH">Write the launch post</span><span class="p-LOW">Tidy the icon set</span></div>
     <div><b>In progress</b><span class="p-URGENT">Fix checkout on phones</span></div>
     <div><b>Done</b><span class="p-MEDIUM">Agree the release date</span><span class="p-LOW">Book the demo room</span><span class="p-MEDIUM">Draft the brief</span></div>
@@ -56,6 +76,8 @@
   <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
   <symbol id="i-comment" viewBox="0 0 24 24"><path d="M4 5h16v11h-9l-4 4v-4H4z"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.1M9 12h.1M9 18h.1M15 6h.1M15 12h.1M15 18h.1"/></symbol>
+  <symbol id="i-boards" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="16" height="6.5" rx="1.5"/></symbol>
   <symbol id="i-move" viewBox="0 0 24 24"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/></symbol>
 </defs></svg>
 </body>

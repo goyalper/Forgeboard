@@ -130,10 +130,11 @@ public class ActivityNotifier {
                 "Open your workspace", "/"));
     }
 
-    public void addedToWorkspace(AppUser user, String workspaceName, AppUser actor) {
+    public void addedToWorkspace(AppUser user, Workspace workspace, String role, AppUser actor) {
+        String workspaceName = workspace.getName();
         mail(user.getEmail(), Email.plain("You were added to " + workspaceName, "Welcome", actor.getName() + " added you to " + workspaceName,
                 "Hi " + firstName(user) + ", an account was created for you with this email address. Ask " + actor.getName()
-                        + " for your first password, then change it from your profile.", "Sign in", "/login"));
+                        + " for your first password, then change it from your profile.", "Sign in", "/login?as=" + LoginMode.forRole(role).getKey() + "&company=" + workspace.getCompanyCode()));
     }
 
     public void security(AppUser user, String title, String text) {
@@ -237,7 +238,7 @@ public class ActivityNotifier {
     }
 
     private boolean isDone(Task task) {
-        return task.getColumnId() != null && columns.findById(task.getColumnId()).filter(BoardColumn::isDone).isPresent();
+        return columns.isDone(task.getColumnId());
     }
 
     private static java.util.function.Predicate<AppUser> not(AppUser actor) {

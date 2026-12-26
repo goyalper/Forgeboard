@@ -6,7 +6,7 @@
 <div class="app-shell">
   <aside class="sidebar" id="sidebar">
     <div class="brand-row"><a class="brand" href="/"><span class="brand-mark">F</span><b>ForgeBoard</b></a><button class="icon-btn close-sidebar" id="closeSidebar" aria-label="Close menu"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <p class="workspace-name" th:text="${workspace.name}">Workspace</p>
+    <p class="workspace-name"><span th:text="${workspace.name}">Workspace</span><small id="roleName"></small></p>
     <nav aria-label="Main">
       <button class="nav-item" data-view="overview" data-cmd="go.overview"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg><span>Overview</span></button>
       <button class="nav-item" data-view="board" data-cmd="go.board"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span>Boards</span></button>
@@ -16,7 +16,7 @@
       <button class="nav-item" data-view="team" data-cmd="go.team"><svg class="i" aria-hidden="true"><use href="#i-people"/></svg><span>People</span></button>
     </nav>
     <nav aria-label="Account">
-      <button class="nav-item" data-view="billing" data-cmd="go.billing"><svg class="i" aria-hidden="true"><use href="#i-card"/></svg><span>Plans and billing</span></button>
+      <button class="nav-item" data-view="billing" data-cmd="go.billing" th:if="${mode.key == 'admin'}"><svg class="i" aria-hidden="true"><use href="#i-card"/></svg><span>Plans and billing</span></button>
       <button class="nav-item" data-view="support" data-cmd="go.support"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span>Help and support</span></button>
       <button class="nav-item" data-view="profile" data-cmd="go.profile"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span>Your profile</span></button>
       <button class="nav-item" data-view="platform" data-cmd="go.platform" th:if="${isPlatformOwner}"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg><span>Platform console</span></button>
@@ -40,13 +40,14 @@
     <div class="page-container">
 
 <section class="view active" id="view-overview">
-  <div class="page-heading"><div><h1><span id="greeting">Hello</span>, <span id="greetingName" th:text="${user.name}">there</span></h1><p>Here is where your workspace stands today.</p></div><div class="heading-actions"><button class="btn btn-primary" data-cmd="task.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New task</button></div></div>
+  <div class="page-heading"><div><h1><span id="greeting">Hello</span>, <span id="greetingName" th:text="${user.name}">there</span></h1><p id="overviewLead">Here is where your workspace stands today.</p></div><div class="heading-actions"><button class="btn btn-primary" data-cmd="task.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New task</button></div></div>
   <div class="summary">
     <div class="summary-progress"><b id="statCompletion">–</b><span id="statCompletedText">of tasks finished</span><div class="progress-track"><span id="statProgressBar"></span></div></div>
-    <div><b id="statTasks">–</b><span>Tasks</span></div><div><b id="statOverdue">–</b><span>Overdue</span></div><div><b id="statBoards">–</b><span>Boards</span></div>
+    <div><b id="statTasks">–</b><span>Tasks</span></div><div><b id="statOverdue">–</b><span>Overdue</span></div><div><b id="statBoards">–</b><span id="statBoardsLabel">Boards</span></div>
   </div>
+  <article class="panel role-panel hidden" id="rolePanel"></article>
   <div class="two-col wide-left">
-    <article class="panel"><div class="panel-heading"><div><h2>Due this week</h2><p>Unfinished tasks that are late or due in the next 7 days.</p></div></div><div id="dueList" class="row-list"><div class="empty-state">Loading tasks…</div></div></article>
+    <article class="panel"><div class="panel-heading"><div><h2 id="dueTitle">Due this week</h2><p id="dueText">Unfinished tasks that are late or due in the next 7 days.</p></div></div><div id="dueList" class="row-list"><div class="empty-state">Loading tasks…</div></div></article>
     <div class="stack">
       <article class="panel"><div class="panel-heading"><div><h2>Boards</h2></div><button class="btn btn-quiet" data-cmd="board.new">New board</button></div><div id="overviewBoardList" class="row-list"><div class="empty-state">Loading boards…</div></div></article>
       <article class="panel"><div class="panel-heading"><div><h2>Priorities</h2></div></div><div id="priorityMix"></div></article>
@@ -57,18 +58,17 @@
 <section class="view" id="view-board">
   <h1 class="sr">Boards</h1>
   <div class="board-bar">
-    <div class="board-pick"><select id="boardSelect" aria-label="Board"></select>
+    <h2 id="boardsShown" class="boards-shown hidden"></h2><div class="board-pick" id="boardPick"><select id="boardSelect" aria-label="Board"></select>
       <button class="icon-btn" data-cmd="board.edit" data-no-hint><svg class="i" aria-hidden="true"><use href="#i-edit"/></svg></button><button class="icon-btn" data-cmd="board.delete" data-no-hint><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button></div>
     <div class="board-tools">
       <div class="segmented" role="group" aria-label="Layout"><button class="selected" data-board-view="kanban"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg>Board</button><button data-board-view="list"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>List</button></div>
       <label class="filter"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="boardSearch" type="search" placeholder="Filter tasks" aria-label="Filter tasks"></label>
-      <button class="btn btn-secondary" data-cmd="board.new">New board</button><button class="btn btn-primary" data-cmd="task.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New task</button>
+      <button class="btn btn-secondary" data-cmd="board.several"><svg class="i" aria-hidden="true"><use href="#i-boards"/></svg>Several boards</button><button class="btn btn-secondary" data-cmd="board.new">New board</button><button class="btn btn-primary" data-cmd="task.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New task</button>
     </div>
   </div>
   <p class="board-about"><span id="boardDescription"></span> <span id="taskCountLabel"></span></p>
-  <div id="boardRoot" class="kanban-board"><div class="empty-state">Loading board…</div></div>
-  <div id="listRoot" class="panel flush hidden"></div>
-  <div class="board-foot"><button class="btn btn-quiet" data-cmd="group.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add group</button><span class="desktop-only">Use the arrow keys to pick a task, and <kbd>Shift</kbd> with an arrow to move it.</span></div>
+  <div id="boardRoot"><div class="empty-state">Loading board…</div></div>
+  <div class="board-foot"><button class="btn btn-quiet" id="boardAddGroup" data-cmd="group.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add group</button><span class="desktop-only">Use the arrow keys to pick a task, and <kbd>Shift</kbd> with an arrow to move it.</span></div>
 </section>
 
 <section class="view" id="view-calendar">
@@ -77,8 +77,8 @@
 </section>
 
 <section class="view" id="view-history">
-  <div class="page-heading"><div><h1>Activity</h1><p>Who changed what, newest first. Shows the last 100 events.</p></div><div class="heading-actions"><button class="btn btn-secondary" data-cmd="history.refresh">Refresh</button></div></div>
-  <div class="toolbar"><label>Board<select id="historyBoard"><option value="">All boards</option></select></label><p>Download the full log as a spreadsheet (CSV):</p>
+  <div class="page-heading"><div><h1>Activity</h1><p>Who changed what, newest first. Shows the last 100 events of the chosen board.</p></div><div class="heading-actions"><button class="btn btn-secondary" data-cmd="history.refresh">Refresh</button></div></div>
+  <div class="toolbar"><label>Board<select id="historyBoard"><option value="">All boards</option></select></label><p>Download its full log as a spreadsheet (CSV):</p>
     <a class="btn btn-secondary" id="download-task-logs" data-cmd="history.tasks" href="/api/history/export?by=task" download><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>By task</a><a class="btn btn-secondary" id="download-column-logs" data-cmd="history.groups" href="/api/history/export?by=column" download><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>By group</a></div>
   <div class="history-timeline panel" id="historyTimeline"><div class="empty-state">Loading activity…</div></div>
 </section>
@@ -98,10 +98,7 @@
 <section class="view" id="view-billing">
   <div class="page-heading"><div><h1>Plans and billing</h1><p>One plan covers your whole workspace.</p></div></div>
   <article class="plan-now"><div><h2 id="billingPlan">Your plan</h2><p id="billingDetails">Checking your plan…</p></div><div><b id="billingDays">–</b><span id="billingDaysLabel">days left</span></div><span id="billingStatus" class="chip"></span></article>
-  <div class="two-col">
-    <article class="panel plan-card"><h2>Professional</h2><p>For small teams running everyday work.</p><div class="plan-price">₹299 <small>per workspace, per month</small></div><ul><li>Unlimited boards and tasks</li><li>Comments and attachments</li><li>Workspace analytics</li></ul><button class="btn btn-secondary btn-wide" data-cmd="billing.pro">Choose Professional</button></article>
-    <article class="panel plan-card"><h2>Business</h2><p>For growing teams that need more control.</p><div class="plan-price">₹799 <small>per workspace, per month</small></div><ul><li>Everything in Professional</li><li>Role-based member management</li><li>Priority support queue</li></ul><button class="btn btn-primary btn-wide" data-cmd="billing.business">Choose Business</button></article>
-  </div>
+  <div class="plan-list" id="planList"></div>
   <article class="panel"><div class="panel-heading"><div><h2>Payment history</h2></div></div><div id="paymentHistoryRows"><div class="empty-state">Loading payments…</div></div></article>
 </section>
 
@@ -134,9 +131,10 @@
   <div class="page-heading"><div><h1>Platform console</h1><p>Every workspace, account and payment on ForgeBoard.</p></div></div>
   <div class="summary even"><div><b id="platformUsers">–</b><span>Accounts</span></div><div><b id="platformWorkspaces">–</b><span>Workspaces</span></div><div><b id="platformTrials">–</b><span>Active trials</span></div><div><b id="platformTickets">–</b><span>Open requests</span></div></div>
   <div class="stack">
-    <article class="panel"><div class="panel-heading"><div><h2>Workspaces</h2></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Workspace</th><th>Owner</th><th>Plan</th><th>Status</th><th>Trial ends</th></tr></thead><tbody id="platformWorkspaceRows"><tr><td colspan="5" class="table-empty">Loading workspaces…</td></tr></tbody></table></div></article>
+    <article class="panel"><div class="panel-heading"><div><h2>Workspaces</h2></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Company</th><th>Owner</th><th>Plan</th><th>Status</th><th>Valid until</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="platformWorkspaceRows"><tr><td colspan="6" class="table-empty">Loading workspaces…</td></tr></tbody></table></div></article>
+    <article class="panel"><div class="panel-heading"><div><h2>Plans</h2><p>Companies keep the plan they bought, unchanged, until it ends. Your changes apply to new purchases, and to companies on the free trial straight away.</p></div><button class="btn btn-secondary" data-cmd="plan.new">New plan</button></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Plan</th><th>Price per month</th><th>People</th><th>Boards</th><th>Can change boards and groups</th><th>Companies</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="platformPlanRows"><tr><td colspan="8" class="table-empty">Loading plans…</td></tr></tbody></table></div></article>
     <article class="panel"><div class="panel-heading"><div><h2>Accounts</h2></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Person</th><th>Platform role</th><th>Created</th><th>Access</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="platformUserRows"><tr><td colspan="5" class="table-empty">Loading accounts…</td></tr></tbody></table></div></article>
-    <article class="panel"><div class="panel-heading"><div><h2>Payments</h2><p>Refunds are sent to Razorpay and recorded here.</p></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Workspace</th><th>Plan</th><th>Amount</th><th>Status</th><th>Created</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="platformPaymentRows"><tr><td colspan="6" class="table-empty">Loading payments…</td></tr></tbody></table></div></article>
+    <article class="panel"><div class="panel-heading"><div><h2>Payments</h2><p>Refunds are sent to Razorpay and recorded here. Manual means you set the plan yourself.</p></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Workspace</th><th>Plan</th><th>Amount</th><th>Status</th><th>Created</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="platformPaymentRows"><tr><td colspan="6" class="table-empty">Loading payments…</td></tr></tbody></table></div></article>
   </div>
 </section>
 
@@ -149,5 +147,5 @@
 <dialog id="confirm" class="modal small" aria-labelledby="confirmText"><form method="dialog"><p id="confirmText"></p><div class="modal-footer"><button class="btn btn-secondary" value="no" autofocus>Cancel</button><button class="btn btn-danger" value="yes" id="confirmYes">Delete</button></div></form></dialog>
 <div class="toast-stack" id="toastStack" popover="manual" aria-live="polite"></div>
 <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1.6.1/dist/sockjs.min.js"></script><script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
-<script src="/js/app.js?v=20261227"></script><script src="/js/profile.js?v=20261227"></script><script src="/js/shortcuts.js?v=20261227"></script>
+<script src="/js/app.js?v=20270104"></script><script src="/js/profile.js?v=20261227"></script><script src="/js/shortcuts.js?v=20270104"></script>
 </body></html>

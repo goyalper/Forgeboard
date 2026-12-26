@@ -10,7 +10,8 @@ This revision replaces the earlier UI prototype with a server-backed application
 - A workspace is created for each new account, with a 30-day trial. Trial expiry is checked on the server for write operations.
 - Workspace membership and roles (`OWNER`, `ADMIN`, `MANAGER`, `MEMBER`). Owners/admins can create member accounts and change roles or remove members.
 - Workspace-scoped boards, dynamic groups/columns, task creation/editing/deletion, task movement by drag and drop, and a table/list view.
-- Task priority, assignee, due date, description, checklists, comments, and private task attachments.
+- Default subtasks per group, drag-and-drop group order, and several boards on one screen.
+- Task priority, assignee, due date, description, subtasks (checklists), comments, and private task attachments.
 - WebSocket board-change broadcasts and temporary 90-second field locks. JPA optimistic versioning helps reject stale task updates.
 - Workspace dashboard and live-data analytics for task counts, completion, overdue tasks, priority and assignee workload.
 - Support ticket creation, status tracking, optional private attachments, and optional SMTP notification to the configured support address.
@@ -50,7 +51,24 @@ $env:DEMO_USER_ENABLED = "true"
 mvn spring-boot:run
 ```
 
-Turning the setting off does not remove a demo account that an earlier run already created. Disable that account from the platform console, or change its password, before exposing the database publicly.
+Or start it with the setting already on:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start-demo.ps1
+```
+
+The same setting also creates one login for each sign-in type, all with the demo password, and a "Demo Company" with sample tasks:
+
+| Sign-in type | Email | Company code |
+|---|---|---|
+| Application owner | `owner@demo.test` | none |
+| Company tech admin | `admin@demo.test` | `demo-company` |
+| Company manager | `manager@demo.test` | `demo-company` |
+| Employee / executive | `employee@demo.test` | `demo-company` |
+
+The application owner login can see every company in the database and its password is public. These four therefore work only while the app runs with `DEMO_USER_ENABLED=true` on a local H2 database; starting without the setting, or on PostgreSQL, disables them.
+
+Turning the setting off does not disable `owner@forgesoft.in` if an earlier run already created it. Disable that account from the platform console, or change its password, before exposing the database publicly.
 
 You can also create a normal customer account from the **Create an account** link on the sign-in page. New registrations receive a 30-day workspace trial.
 
@@ -97,9 +115,9 @@ $env:RAZORPAY_KEY_SECRET = "..."
 mvn spring-boot:run
 ```
 
-A workspace owner/admin can then open **Plans & billing** and start checkout. ForgeBoard creates the order on the server, verifies the checkout signature, and calls Razorpay to confirm the payment is captured before switching the workspace to `ACTIVE`. The platform owner can request a full refund for a captured payment from **Platform console**. A successful refund suspends the related workspace plan.
+A workspace owner/admin can then open **Plans & billing** and start checkout. ForgeBoard creates the order on the server, verifies the checkout signature, and calls Razorpay to confirm the payment is captured before switching the workspace to `ACTIVE`. The platform owner can request a full refund for a captured payment from **Platform console**. A successful refund takes back the plan that payment bought.
 
-The product pricing in this build (₹299 and ₹799 per workspace/month) is starter pricing and is not a final commercial commitment. Configure tax invoicing, legal business details, webhook operations, and a tested production payment setup before accepting live payments. No payment is marked successful when the gateway keys are missing or the provider cannot confirm capture.
+The starting prices (₹299 and ₹799 per workspace/month, editable by the application owner) are examples, not a final commercial commitment. Configure tax invoicing, legal business details, webhook operations, and a tested production payment setup before accepting live payments. No payment is marked successful when the gateway keys are missing or the provider cannot confirm capture.
 
 ## Enable Google sign-in
 
@@ -116,6 +134,35 @@ mvn spring-boot:run
 - A new Google user gets an account and workspace with a 30-day trial, the same as registration. The account has no password.
 - If the email already has a ForgeBoard account, the user signs in with their password once to connect Google. Sign-up does not verify email ownership, so the two are never connected automatically.
 - Behind an HTTPS proxy, set `SERVER_FORWARD_HEADERS_STRATEGY=framework` and have the proxy set `X-Forwarded-Proto` and `X-Forwarded-Host`. Otherwise the redirect URI is sent as `http://` and Google rejects it.
+
+## Sign-in types and company sign-in pages
+
+`/login` offers four sign-in types, each with its own screen and start page:
+
+| Sign-in type | Stored role | Start page |
+|---|---|---|
+| Application owner | platform role `PLATFORM_OWNER` | Platform console |
+| Company tech admin | `OWNER` or `ADMIN` | Company code, sign-in links, and people per role |
+| Company manager | `MANAGER` | Open, late, and done work per person |
+| Employee / executive | `MEMBER` | Their own tasks |
+
+Company types first ask for the company code, for example `/login?as=manager&company=acme`. Tech admins copy these links, or change the code, from their Overview. An account is refused on another role's or company's screen. Every company gets a code from its name; companies from before this feature get one at the next start. A tech admin who doesn't know the code can sign in without it.
+
+The screen never grants anything: permissions come from the stored role. Whether managers and employees can also change boards and groups depends on the company's plan.
+
+## Plans and limits
+
+The application owner manages plans under **Platform console > Plans**: name, description, monthly price, how many people and boards are allowed, whether managers and employees can create, change, and delete boards and groups, and whether the plan is on sale. Tech admins can always change boards, and every role can work on tasks. Plans are hidden rather than deleted.
+
+- **A purchase keeps its terms.** The limits are copied when a plan is bought and stay the same until its validity ends, whatever the application owner changes later. Companies that paid before this feature keep the terms in force at the first start with it.
+- **After validity ends**, the company can still read its work but must buy a plan that is on sale to keep editing.
+- **Buying early** queues the new plan. It starts when the current one ends, and only one plan can be queued.
+- **Plans paid by cash or bank transfer:** the application owner uses **Set plan** next to a company to give it any plan, including a hidden one, with a last day and the amount received. It replaces the current plan at once and appears in payments as `Manual`. A plan already queued still follows it.
+- **Free trials** follow the current trial plan, so changes to it apply to them straight away.
+- **Lower limits** never remove people or boards; they only stop new ones.
+- **Refunds** take back only the plan that payment bought. If a queued plan is left, it starts at once.
+
+The three original plans start without limits. Validity dates are shown as `27 Jan 2027`.
 
 ## Two-factor authentication
 
@@ -146,13 +193,22 @@ The design is one template, `templates/email/message.html`; the wording is in `A
 
 If mail delivery fails, the change itself is kept and a warning is logged; the email is not retried. Configure SPF, DKIM, sender identity, and delivery monitoring for production.
 
+## Groups, subtasks, and several boards
+
+- **Default subtasks:** A group can hold a list of default subtasks, set when adding the group or later under **Edit group**. A task receives them when it enters the group: by drag, by keyboard, from its edit form, when it is created there, or as the next recurring task. Moving a task within its group adds nothing.
+- **Changing subtasks on a task:** Tick, rename, add, or remove them freely; the group's defaults stay as they are. Each card shows how many are ticked, such as 1/3. Changing the defaults does not touch tasks already in the group.
+- **Returning to a group:** Each group gives each default to a task only once, so ticks, renames, and removals are kept. Only defaults that are new since the last visit are added. A default is also skipped while the task has an unticked subtask with the same text.
+- **Order of groups:** Drag a group by its header and drop it anywhere along the row, press `{` or `}`, or choose a position under **Edit group** (useful on touch screens). Everyone viewing the board sees the new order.
+- **Done tasks:** A task is done when it is in the last group of its board. Groups named like `Done`, `Completed`, or `Closed` also count wherever they stand. This drives the tick on cards, analytics, overdue and reminder checks, completion emails, and repeats. It follows the current order, so reordering groups or adding one at the end changes which tasks are done. On a board with one group, only the name counts.
+- **Several boards:** Press `S` on the Boards page and tick the boards to show together. Each one stays live and fully editable, and the choice is remembered in that browser. Board shortcuts apply to the outlined board, which is the one last used. Tasks cannot be moved between boards.
+
 ## Calendar, history, recurring tasks, and shortcuts
 
 - **Calendar:** The Calendar view shows due-dated tasks from all active boards in the current workspace. Select a task chip to open its task details. Tasks without a due date do not appear in the month grid.
-- **Activity history:** The workspace timeline stores board, group, task, move, comment, and checklist actions. It displays the latest 100 recorded events. Existing activity from before this version is not backfilled.
+- **Activity history:** The workspace timeline stores board, group, task, move, comment, and checklist actions. It displays the latest 100 recorded events, for all boards or the one chosen. Existing activity from before this version is not backfilled.
 - **Task history:** Each task shows its full lifecycle: who changed what (old and new values), and how long it spent in each group. History stays available from the Activity history page after a task is deleted. Tasks from before this version show only what was recorded at the time.
 - **Log downloads:** The Activity history page downloads CSV logs for one board or all boards. *Task-wise* logs list every event task by task; *column-wise* logs list every event group by group, showing when tasks entered and left. A single task's log can be downloaded from its details. Times use `APP_TIME_ZONE`. Events recorded before this version have no group, so column-wise logs list them under "Not recorded".
-- **Recurring tasks:** A task can repeat daily, weekly, monthly, or yearly, with an interval and optional end date. The next occurrence is created when the current instance is moved into a group whose name contains `Done`, `Completed`, or `Closed`. This is completion-driven recurrence; an overdue, unfinished occurrence does not automatically spawn its successor.
+- **Recurring tasks:** A task can repeat daily, weekly, monthly, or yearly, with an interval and optional end date. The next occurrence is created when the current instance is done (see **Done tasks** above). This is completion-driven recurrence; an overdue, unfinished occurrence does not automatically spawn its successor.
 - **One-day reminder:** Reminder is enabled by default on tasks. The scheduler checks hourly for tasks due tomorrow and creates a persistent in-app notification for the selected workspace member when the assignee name matches a member; otherwise it notifies the task creator. A reminder is generated once per task/user. Email delivery also occurs when SMTP is configured. The scheduler requires the Spring Boot process to be running. Configure `APP_TIME_ZONE` (defaults to `Asia/Kolkata`) to match the team's timezone.
 - **Keyboard shortcuts:** Every action has one. Press `?` for the full list or `Ctrl/⌘ + K` to search tasks and commands. On a board, the arrow keys select a task and `Shift` with an arrow moves it. Single-key shortcuts pause while typing. They are all defined in `static/js/shortcuts.js`.
 
@@ -160,18 +216,21 @@ To enable email reminders, see the Enable email section above. In-app notificati
 
 ## Main API routes
 
+- `GET /api/dashboard` returns the start page data for the signed-in role; `PATCH /api/company` changes the company code (tech admins only).
+- `GET /api/platform/plans`, `POST /api/platform/plans`, `PUT /api/platform/plans/{id}`, `PUT /api/platform/workspaces/{id}/plan` (application owner only)
 - `GET /api/health`, `GET /api/me`, `PATCH /api/me`, `POST /api/me/password`, `DELETE /api/me/google`
 - `POST /api/me/two-factor/setup`, `/enable`, `/disable`, `/recovery-codes`
 - `GET /api/search?q=`, `GET /api/due`
 - `GET/POST /api/boards`, `PATCH/DELETE /api/boards/{id}`
-- `GET/POST /api/boards/{id}/columns`, `PATCH/DELETE /api/columns/{id}`
+- `GET/POST /api/boards/{id}/columns`, `PATCH/DELETE /api/columns/{id}` (`name`, `defaultSubtasks`: a list of texts)
+- `PUT /api/boards/{id}/columns/order` (`columnIds`: every group on the board, left to right)
 - `GET/POST /api/boards/{id}/tasks`, `GET/PATCH/DELETE /api/tasks/{id}`, `POST /api/tasks/{id}/move`
 - `GET /api/tasks/{id}/history`, `GET /api/tasks/{id}/history/export`, `GET /api/history/export?by=task|column&boardId={optional}`
 - `GET/POST /api/tasks/{id}/comments`
 - `GET/POST /api/tasks/{id}/checklist`, `PATCH/DELETE /api/checklist/{id}`
 - `GET/POST /api/tasks/{id}/attachments`, `GET /api/files/task/{id}`
 - `GET/POST /api/members`, `PATCH/DELETE /api/members/{id}`
-- `GET /api/analytics`, `GET /api/calendar?from=YYYY-MM-DD&to=YYYY-MM-DD`, `GET /api/history`
+- `GET /api/analytics`, `GET /api/calendar?from=YYYY-MM-DD&to=YYYY-MM-DD`, `GET /api/history?boardId={optional}`
 - `GET /api/notifications`, `PATCH /api/notifications/{id}/read`, `POST /api/notifications/read-all`
 - `GET /api/billing`, `GET /api/billing/payments`, `POST /api/billing/checkout`, `POST /api/billing/verify`
 - `GET/POST /api/support`, `PATCH /api/support/{id}`, support attachment routes
@@ -207,7 +266,7 @@ This build includes the following board UX improvements:
 - Sidebar has its own vertical scrolling area so the account/profile controls remain reachable on short laptop screens.
 - Kanban groups use a horizontally scrolling track with fixed minimum widths; groups no longer compress over each other. Each group fills the available board height and its task list scrolls internally.
 - Tasks can be dragged into another group and dropped before/after a specific task to persist their order. Task order is stored in the `position` column.
-- Groups can be added, renamed, deleted when empty, and reordered by dragging the group header. The number of groups is not capped in the UI or API.
+- Groups can be added, renamed, deleted when empty, and reordered by dragging the group header, with the keyboard, or under **Edit group**. The number of groups is not capped in the UI or API.
 - Hover, focus, drag target, and responsive states have been improved throughout the interface.
 - Added a ForgeSoft footer with support and company links.
 

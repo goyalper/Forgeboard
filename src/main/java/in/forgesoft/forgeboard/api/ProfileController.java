@@ -32,11 +32,12 @@ public class ProfileController {
     private final TwoFactorService twoFactor;
     private final SignInService signIn;
     private final ActivityNotifier notifier;
+    private final PlanService plans;
     private final boolean googleAvailable;
 
     public ProfileController(WorkspaceService current, AppUserRepository users, WorkspaceMemberRepository members,
                              BoardRepository boards, TaskRepository tasks, PasswordEncoder encoder,
-                             TwoFactorService twoFactor, SignInService signIn, ActivityNotifier notifier,
+                             TwoFactorService twoFactor, SignInService signIn, ActivityNotifier notifier, PlanService plans,
                              ObjectProvider<ClientRegistrationRepository> googleClient) {
         this.current = current;
         this.users = users;
@@ -47,6 +48,7 @@ public class ProfileController {
         this.twoFactor = twoFactor;
         this.signIn = signIn;
         this.notifier = notifier;
+        this.plans = plans;
         this.googleAvailable = googleClient.getIfAvailable() != null;
     }
 
@@ -59,6 +61,7 @@ public class ProfileController {
         me.put("name", u.getName());
         me.put("email", u.getEmail());
         me.put("role", current.currentMembership().getRole());
+        me.put("canSetUpBoards", plans.canSetUpBoards());
         me.put("platformRole", u.getPlatformRole());
         me.put("avatarColor", u.getAvatarColor());
         me.put("workspace", Map.of("id", w.getId(), "name", w.getName()));

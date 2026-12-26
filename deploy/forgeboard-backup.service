@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up ForgeBoard
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/forgeboard-backup

@@ -10,15 +10,16 @@ const boardItem=()=>document.activeElement?.closest?.('#view-board [data-task]')
 const COMMANDS=[
   ['palette','mod+k','Search or run a command','Anywhere','app',openPalette],
   ['task.new','n','New task','Anywhere','app',newTask],
-  ['board.new','shift+b','New board','Anywhere','app',openBoardForm],
+  ['board.new','shift+b','New board','Anywhere','app',openBoardForm,canSetUpBoards],
   ['member.new','shift+p','Add a person','Anywhere','app',openMemberForm,isAdmin],
   ['ticket.new','shift+u','New support request','Anywhere','app',openTicketForm],
   ['notifications','i','Notifications','Anywhere','app',openNotifications],
   ['theme','d','Switch light or dark','Anywhere','app',toggleTheme],
   ['help','?','Keyboard shortcuts','Anywhere','app',showShortcutHelp],
   ['logout','shift+q','Sign out','Anywhere','app',()=>$('#logoutForm').requestSubmit()],
-  ...[['overview','o','Overview'],['board','b','Boards'],['calendar','c','Calendar'],['history','h','Activity'],['analytics','a','Analytics'],['team','p','People'],['billing','l','Plans and billing'],['support','u','Help and support'],['profile','m','Your profile']].map(([v,k,l])=>['go.'+v,k,l,'Go to','app',()=>showView(v)]),
+  ...[['overview','o','Overview'],['board','b','Boards'],['calendar','c','Calendar'],['history','h','Activity'],['analytics','a','Analytics'],['team','p','People'],['billing','l','Plans and billing'],['support','u','Help and support'],['profile','m','Your profile']].map(([v,k,l])=>['go.'+v,k,l,'Go to','app',()=>showView(v),()=>v!=='billing'||isAdmin()]),
   ['go.platform','w','Platform console','Go to','app',()=>showView('platform'),()=>!!$('#view-platform')],
+  ['plan.new','1','New plan','Platform console','platform',()=>openPlanForm(),()=>!!$('#view-platform')],
   ['task.open','enter','Open the selected task','Board','board',()=>onTask(t=>openTask(t.id))],
   ['task.up','shift+arrowup','Move task up','Board','board',()=>nudgeTask(0,-1)],
   ['task.down','shift+arrowdown','Move task down','Board','board',()=>nudgeTask(0,1)],
@@ -29,21 +30,22 @@ const COMMANDS=[
   ['board.layout','v','Switch board or list','Board','board',()=>setBoardView(state.boardView==='list'?'kanban':'list')],
   ['board.prev','[','Previous board','Board','board',()=>stepBoard(-1)],
   ['board.next',']','Next board','Board','board',()=>stepBoard(1)],
-  ['board.edit','e','Edit board','Board','board',editBoard],
-  ['board.delete','shift+delete','Delete board','Board','board',deleteBoard],
-  ['group.new','shift+g','Add group','Board','board',openGroupForm],
-  ['group.edit','g','Edit or delete the selected group','Board','board',()=>onGroup(openColumnMenu)],
-  ['group.left','{','Move group left','Board','board',()=>onGroup(id=>shiftGroup(id,-1))],
-  ['group.right','}','Move group right','Board','board',()=>onGroup(id=>shiftGroup(id,1))],
+  ['board.several','s','Show several boards together','Board','board',chooseBoards],
+  ['board.edit','e','Edit board','Board','board',editBoard,canSetUpBoards],
+  ['board.delete','shift+delete','Delete board','Board','board',deleteBoard,canSetUpBoards],
+  ['group.new','shift+g','Add group','Board','board',openGroupForm,canSetUpBoards],
+  ['group.edit','g','Edit or delete the selected group','Board','board',()=>onGroup(openColumnMenu),canSetUpBoards],
+  ['group.left','{','Move group left','Board','board',()=>onGroup(id=>shiftGroup(id,-1)),canSetUpBoards],
+  ['group.right','}','Move group right','Board','board',()=>onGroup(id=>shiftGroup(id,1)),canSetUpBoards],
   ['calendar.prev','arrowleft','Previous month','Calendar','calendar',()=>moveCalendar(-1)],
   ['calendar.next','arrowright','Next month','Calendar','calendar',()=>moveCalendar(1)],
   ['calendar.today','t','This month','Calendar','calendar',()=>moveCalendar(0)],
   ['history.refresh','r','Refresh activity','Activity','history',loadHistory],
-  ['history.board','f','Choose a board for downloads','Activity','history',()=>$('#historyBoard').focus()],
+  ['history.board','f','Filter activity by board','Activity','history',()=>$('#historyBoard').focus()],
   ['history.tasks','shift+t','Download log by task','Activity','history',click('#download-task-logs')],
   ['history.groups','shift+c','Download log by group','Activity','history',click('#download-column-logs')],
-  ['billing.pro','1','Choose Professional','Plans and billing','billing',()=>checkout('PRO')],
-  ['billing.business','2','Choose Business','Plans and billing','billing',()=>checkout('BUSINESS')],
+  ['billing.first','1','Choose the first plan','Plans and billing','billing',()=>$$('[data-plan]')[0]?.click()],
+  ['billing.second','2','Choose the second plan','Plans and billing','billing',()=>$$('[data-plan]')[1]?.click()],
   ['profile.edit','1','Edit profile details','Your profile','profile',()=>$('#profileForm [name=name]').focus()],
   ['profile.password','2','Change password','Your profile','profile',changePassword,()=>state.me?.hasPassword],
   ['profile.twoFactor','3','Two-factor authentication on or off','Your profile','profile',toggleTwoFactor],
@@ -51,7 +53,7 @@ const COMMANDS=[
   ['profile.google','5','Connect or disconnect Google','Your profile','profile',toggleGoogle,()=>state.me?.googleConnected?state.me.hasPassword:state.me?.googleAvailable],
   ['profile.emails','6','Choose emails','Your profile','profile',()=>$('[data-email]').focus()],
   ['form.save','mod+enter','Save or send','Forms and dialogs','form',()=>{const near=document.activeElement?.closest?.('form');(near||$('#modal form'))?.requestSubmit();}],
-  ['dialog.checklist','alt+l','Add a checklist item','Forms and dialogs','dialog',()=>$('#checklistForm input')?.focus()],
+  ['dialog.checklist','alt+l','Add a subtask','Forms and dialogs','dialog',()=>$('#checklistForm input')?.focus()],
   ['dialog.comment','alt+c','Write a comment','Forms and dialogs','dialog',()=>$('#commentForm input')?.focus()],
   ['dialog.file','alt+u','Choose a file','Forms and dialogs','dialog',click('#modal input[type=file]')],
   ['dialog.log','alt+j','Download the log or codes','Forms and dialogs','dialog',click('#modal a[data-cmd="dialog.log"]')],
@@ -92,9 +94,14 @@ function moveOrActOnRow(e,keys,dialog){
 
 // ---- Board selection
 function onTask(action){const t=state.tasks.find(x=>x.id===Number(boardItem()?.dataset.task));if(t)action(t);else toast('Select a task with the arrow keys first.','error');}
-function onGroup(action){const id=Number(document.activeElement?.closest?.('.column')?.dataset.col)||state.columns[0]?.id;if(id)action(id);}
-function shiftGroup(id,by){state.focusTask=boardItem()?.dataset.task??null;moveColumn(id,state.columns.findIndex(c=>c.id===id)+by);}
-function stepBoard(by){const n=state.boards.length;if(n<2)return;state.boardId=state.boards[(state.boards.findIndex(b=>b.id===state.boardId)+by+n)%n].id;refreshBoard();}
+function onGroup(action){const id=Number(document.activeElement?.closest?.('.column')?.dataset.col)||boardColumns(state.boardId)[0]?.id;if(id)action(id);}
+function shiftGroup(id,by){state.focusTask=boardItem()?.dataset.task??null;moveColumn(id,boardColumns(state.columns.find(c=>c.id===id)?.boardId).findIndex(c=>c.id===id)+by);}
+/** With several boards on screen this steps through those; otherwise it switches board. */
+function stepBoard(by){
+  const ids=severalBoards()?state.boardIds:state.boards.map(b=>b.id),n=ids.length;if(n<2)return;
+  const id=ids[(ids.indexOf(state.boardId)+by+n)%n];
+  if(severalBoards())revealBoard(id);else{state.boardId=id;refreshBoard();}
+}
 function selectTask(direction){
   const columns=$$('.column').map(c=>[...c.querySelectorAll('.task-card')]),card=boardItem();
   let x=columns.findIndex(c=>c.includes(card));
@@ -105,7 +112,7 @@ function selectTask(direction){
   if(columns[x])columns[x][Math.max(0,Math.min(columns[x].length-1,y))]?.focus();
 }
 function nudgeTask(dx,dy){onTask(t=>{
-  const column=state.columns[state.columns.findIndex(c=>c.id===t.columnId)+dx];if(!column)return;
+  const columns=boardColumns(t.boardId),column=columns[columns.findIndex(c=>c.id===t.columnId)+dx];if(!column)return;
   const rows=columnTasks(state.tasks,column.id),position=dx?rows.length:rows.findIndex(r=>r.id===t.id)+dy;
   if(!dx&&(position<0||position>=rows.length))return;
   state.focusTask=t.id;moveTask(t.id,column.id,position);
@@ -128,7 +135,7 @@ decorateShortcuts(document);
 function showShortcutHelp(){
   const line=(keys,label)=>`<div><span>${label}</span><kbd>${escapeHtml(keys)}</kbd></div>`;
   const groups=[...new Set(COMMANDS.map(c=>c.group))].map(g=>{
-    const rows=COMMANDS.filter(c=>c.group===g&&c.id!=='go.platform'||c.group===g&&c.when()).map(c=>line(keyLabel(c.keys),c.label));
+    const rows=COMMANDS.filter(c=>c.group===g&&!['go.platform','go.billing','plan.new'].includes(c.id)||c.group===g&&c.when()).map(c=>line(keyLabel(c.keys),c.label));
     if(g==='Board')rows.unshift(line('← ↑ ↓ →','Select a task'));
     if(g==='Forms and dialogs')rows.push(line('Esc','Close, or leave a field'));
     return `<section><h3>${g}</h3>${rows.join('')}</section>`;});
@@ -145,7 +152,7 @@ function renderPalette(tasks){
   const boards=q?state.boards.filter(b=>match(b.name)):[];
   paletteItems=[
     ...tasks.map(t=>({group:'Tasks',label:t.title,note:t.board,run:()=>attempt(()=>openTaskAnywhere(t.id,t.boardId))})),
-    ...boards.map(b=>({group:'Boards',label:b.name,run:()=>{state.boardId=b.id;showView('board');}})),
+    ...boards.map(b=>({group:'Boards',label:b.name,run:()=>openBoard(b.id)})),
     ...commands.map(c=>({group:'Commands',label:c.label,keys:keyLabel(c.keys),run:c.run}))];
   let group='';
   $('#paletteList').innerHTML=paletteItems.map((it,i)=>`${it.group!==group?`<div class="palette-group" role="presentation">${group=it.group}</div>`:''}<div class="palette-item" role="option" id="palette-${i}" data-at="${i}"><span>${escapeHtml(it.label)}</span>${it.note?`<small>${escapeHtml(it.note)}</small>`:''}${it.keys?`<kbd class="hint">${escapeHtml(it.keys)}</kbd>`:''}</div>`).join('')||empty('Nothing matches.');
