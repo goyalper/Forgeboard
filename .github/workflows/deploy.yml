@@ -1,0 +1,68 @@
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile, test and package
+        run: mvn -B clean verify
+      - name: Start the jar and check it answers
+        run: |
+          jar="$(ls "$PWD"/target/forgeboard-*.jar)"
+          cd "$(mktemp -d)"
+          java -jar "$jar" > app.log 2>&1 &
+          for _ in $(seq 1 45); do
+            if curl -fsS http://localhost:8080/api/health; then exit 0; fi
+            sleep 2
+          done
+          cat app.log
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forgeboard-jar
+          path: target/forgeboard-*.jar
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: build
+    # Turned on by the repository variable DEPLOY_ENABLED=true, once the server is ready.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: forgeboard-jar
+          path: dist
+      - name: Send the jar to Oracle Cloud
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key)
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The server runs forgeboard-release for this key and nothing else.
+          ssh -T -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=15 "deploy@$DEPLOY_HOST" < dist/forgeboard-*.jar
