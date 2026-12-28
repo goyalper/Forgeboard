@@ -69,10 +69,12 @@ public class DemoLogins implements CommandLineRunner {
             users.save(owner);
             if (members.findFirstByUserIdOrderById(owner.getId()).isEmpty()) company("Demo Application Owner", owner);
         }
+        if (manager != null && employee != null) putInDepartment(manager, employee);
         if (admin == null || members.findFirstByUserIdOrderById(admin.getId()).isPresent()) return;
         Workspace company = company("Demo Company", admin);
         if (manager != null) join(company, manager, "MANAGER");
         if (employee != null) join(company, employee, "MEMBER");
+        if (manager != null && employee != null) putInDepartment(manager, employee);
         sampleWork(company, admin);
     }
 
@@ -111,6 +113,18 @@ public class DemoLogins implements CommandLineRunner {
         members.save(member);
     }
 
+    /** Also covers demo companies created before departments existed. */
+    private void putInDepartment(AppUser manager, AppUser employee) {
+        WorkspaceMember head = members.findFirstByUserIdOrderById(manager.getId()).orElse(null);
+        WorkspaceMember member = members.findFirstByUserIdOrderById(employee.getId()).orElse(null);
+        if (head == null || member == null || member.getManagerId() != null || !"MANAGER".equals(head.getRole())
+                || !"MEMBER".equals(member.getRole()) || !head.getWorkspaceId().equals(member.getWorkspaceId())) return;
+        if (head.getDepartment() == null) head.setDepartment("Client services");
+        member.setManagerId(manager.getId());
+        members.save(head);
+        members.save(member);
+    }
+
     private void sampleWork(Workspace company, AppUser admin) {
         Board board = new Board();
         board.setWorkspaceId(company.getId());
@@ -128,7 +142,7 @@ public class DemoLogins implements CommandLineRunner {
         }
         task(board, groups[1], admin, "Call the client back", "Esha Employee", "URGENT", -1);
         task(board, groups[0], admin, "Send the quotation", "Esha Employee", "HIGH", 1);
-        task(board, groups[0], admin, "Prepare the slides", "Esha Employee", "MEDIUM", 4);
+        task(board, groups[0], admin, "Prepare the slides", "Esha Employee, Maya Manager", "MEDIUM", 4);
         task(board, groups[3], admin, "Collect the documents", "Esha Employee", "MEDIUM", -3);
         task(board, groups[2], admin, "Review the contract", "Maya Manager", "HIGH", 2);
         task(board, groups[0], admin, "Update the price list", null, "LOW", null);
@@ -139,7 +153,11 @@ public class DemoLogins implements CommandLineRunner {
         task.setBoardId(board.getId());
         task.setColumnId(group);
         task.setTitle(title);
-        task.setAssignee(assignee);
+        if (assignee != null) {
+            task.setAssignee(assignee);
+            members.findByWorkspaceId(board.getWorkspaceId()).forEach(m -> users.findById(m.getUserId())
+                    .filter(u -> List.of(assignee.split(", ")).contains(u.getName())).ifPresent(u -> task.getAssigneeIds().add(u.getId())));
+        }
         task.setPriority(priority);
         if (dueInDays != null) task.setDueDate(LocalDate.now().plusDays(dueInDays));
         task.setCreatedBy(by.getId());

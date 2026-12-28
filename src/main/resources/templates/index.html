@@ -6,7 +6,7 @@
 <div class="app-shell">
   <aside class="sidebar" id="sidebar">
     <div class="brand-row"><a class="brand" href="/"><span class="brand-mark">F</span><b>ForgeBoard</b></a><button class="icon-btn close-sidebar" id="closeSidebar" aria-label="Close menu"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <p class="workspace-name"><span th:text="${workspace.name}">Workspace</span><small id="roleName"></small></p>
+    <p class="workspace-name"><img id="companyLogo" class="company-logo hidden" alt=""><span id="companyName" th:text="${workspace.name}">Workspace</span><small id="roleName"></small></p>
     <nav aria-label="Main">
       <button class="nav-item" data-view="overview" data-cmd="go.overview"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg><span>Overview</span></button>
       <button class="nav-item" data-view="board" data-cmd="go.board"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span>Boards</span></button>
@@ -16,6 +16,7 @@
       <button class="nav-item" data-view="team" data-cmd="go.team"><svg class="i" aria-hidden="true"><use href="#i-people"/></svg><span>People</span></button>
     </nav>
     <nav aria-label="Account">
+      <button class="nav-item" data-view="company" data-cmd="go.company" th:if="${mode.key == 'admin'}"><svg class="i" aria-hidden="true"><use href="#i-building"/></svg><span>Company profile</span></button>
       <button class="nav-item" data-view="billing" data-cmd="go.billing" th:if="${mode.key == 'admin'}"><svg class="i" aria-hidden="true"><use href="#i-card"/></svg><span>Plans and billing</span></button>
       <button class="nav-item" data-view="support" data-cmd="go.support"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span>Help and support</span></button>
       <button class="nav-item" data-view="profile" data-cmd="go.profile"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span>Your profile</span></button>
@@ -63,7 +64,7 @@
     <div class="board-tools">
       <div class="segmented" role="group" aria-label="Layout"><button class="selected" data-board-view="kanban"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg>Board</button><button data-board-view="list"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>List</button></div>
       <label class="filter"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="boardSearch" type="search" placeholder="Filter tasks" aria-label="Filter tasks"></label>
-      <button class="btn btn-secondary" data-cmd="board.several"><svg class="i" aria-hidden="true"><use href="#i-boards"/></svg>Several boards</button><button class="btn btn-secondary" data-cmd="board.new">New board</button><button class="btn btn-primary" data-cmd="task.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New task</button>
+      <button class="icon-btn boxed" id="undoButton" data-cmd="undo" data-no-hint disabled><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg></button><button class="icon-btn boxed" id="redoButton" data-cmd="redo" data-no-hint disabled><svg class="i flip" aria-hidden="true"><use href="#i-undo"/></svg></button><button class="btn btn-secondary" data-cmd="board.several"><svg class="i" aria-hidden="true"><use href="#i-boards"/></svg>Several boards</button><button class="btn btn-secondary" data-cmd="board.new">New board</button><button class="btn btn-primary" data-cmd="task.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New task</button>
     </div>
   </div>
   <p class="board-about"><span id="boardDescription"></span> <span id="taskCountLabel"></span></p>
@@ -91,8 +92,8 @@
 
 <section class="view" id="view-team">
   <div class="page-heading"><div><h1>People</h1><p><span id="memberCount">Members</span> in this workspace.</p></div><div class="heading-actions"><button class="btn btn-primary" data-cmd="member.new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add person</button></div></div>
-  <div class="panel flush"><div class="table-scroll"><table class="data-table"><thead><tr><th>Person</th><th>Role</th><th>Joined</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="memberRows"><tr><td colspan="4" class="table-empty">Loading members…</td></tr></tbody></table></div></div>
-  <p class="fine-print">You set each person's first password and share it with them. They can change it from their profile.</p>
+  <div class="panel flush"><div class="table-scroll"><table class="data-table"><thead><tr><th>Person</th><th>Role</th><th>Department</th><th>Joined</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="memberRows"><tr><td colspan="5" class="table-empty">Loading members…</td></tr></tbody></table></div></div>
+  <p class="fine-print" id="peopleNote">You set each person's first password and share it with them. They can change it from their profile.</p>
 </section>
 
 <section class="view" id="view-billing">
@@ -108,8 +109,19 @@
   <p class="fine-print">You can attach files up to 20 MB after sending a request. Only your workspace and ForgeSoft can open them.</p>
 </section>
 
+<section class="view" id="view-company" th:if="${mode.key == 'admin'}">
+  <div class="profile-head"><img class="logo-large hidden" id="logoPreview" alt="Your company logo"><div><h1 id="companyHeading">Company profile</h1><p id="companyCodeText"></p><div class="photo-actions"><button type="button" class="btn btn-secondary" id="setLogo">Add logo</button><button type="button" class="btn btn-quiet hidden" id="removeLogo">Remove</button></div></div></div>
+  <article class="panel company-panel"><div class="panel-heading"><div><h2>Company details</h2><p>Only tech admins see and change this page. The name and logo also show in the menu and on your sign-in page.</p></div></div>
+    <form id="companyForm" class="form">
+      <label>Company name<input name="name" required minlength="2" maxlength="100" autocomplete="organization"></label>
+      <label>Address<textarea name="address" maxlength="500" autocomplete="street-address"></textarea></label>
+      <div class="form-two"><label>Phone<input name="phone" type="tel" maxlength="40"></label><label>Email address<input name="email" type="email" maxlength="180"></label></div>
+      <div class="form-two"><label>Website<input name="website" maxlength="190" placeholder="www.example.com" autocapitalize="none" spellcheck="false"></label><label>GST number (GSTIN)<input name="gstin" maxlength="20" placeholder="27ABCDE1234F1Z5" autocapitalize="characters" spellcheck="false"></label></div>
+      <div><button class="btn btn-primary" type="submit">Save company</button></div>
+    </form></article>
+</section>
 <section class="view" id="view-profile">
-  <div class="profile-head"><span class="avatar large" id="profileAvatar"></span><div><h1 id="profileHeading">Your profile</h1><p id="profileSummary"></p></div></div>
+  <div class="profile-head"><span class="avatar large" id="profileAvatar"></span><div><h1 id="profileHeading">Your profile</h1><p id="profileSummary"></p><div class="photo-actions"><button type="button" class="btn btn-secondary" id="setPhoto">Add photo</button><button type="button" class="btn btn-quiet hidden" id="removePhoto">Remove</button></div></div></div>
   <div class="two-col wide-left">
     <article class="panel"><div class="panel-heading"><h2>Profile details</h2></div>
       <form id="profileForm" class="form">
@@ -147,5 +159,5 @@
 <dialog id="confirm" class="modal small" aria-labelledby="confirmText"><form method="dialog"><p id="confirmText"></p><div class="modal-footer"><button class="btn btn-secondary" value="no" autofocus>Cancel</button><button class="btn btn-danger" value="yes" id="confirmYes">Delete</button></div></form></dialog>
 <div class="toast-stack" id="toastStack" popover="manual" aria-live="polite"></div>
 <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1.6.1/dist/sockjs.min.js"></script><script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
-<script src="/js/app.js?v=20270104"></script><script src="/js/profile.js?v=20261227"></script><script src="/js/shortcuts.js?v=20270104"></script>
+<script src="/js/app.js?v=20270106"></script><script src="/js/profile.js?v=20270105"></script><script src="/js/shortcuts.js?v=20270106"></script>
 </body></html>

@@ -19,6 +19,9 @@ public class Workspace {
  /** Identifies the company on the sign-in page; null only until startup fills it in. */
  @Column(unique=true,length=60) private String companyCode;
  public Long getId(){return id;} public String getName(){return name;} public void setName(String v){name=v;}
+ private String logoFile; public String getLogoFile(){return logoFile;} public void setLogoFile(String v){logoFile=v;}
+ public String getLogoUrl(){return logoFile==null?"":"/logo/"+companyCode+"?v="+logoFile.substring(0,8);}
+ @Embedded private CompanyDetails details; public CompanyDetails getDetails(){return details==null?CompanyDetails.NONE:details;} public void setDetails(CompanyDetails v){details=v;}
  public String getCompanyCode(){return companyCode;} public void setCompanyCode(String v){companyCode=v;}
  public Long getOwnerId(){return ownerId;} public void setOwnerId(Long v){ownerId=v;}
  public LocalDateTime getTrialStartedAt(){return trialStartedAt;} public LocalDateTime getTrialEndsAt(){return trialEndsAt;}

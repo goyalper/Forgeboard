@@ -4,7 +4,7 @@
 <body class="auth-page" th:attr="data-mode=${mode?.key},data-company=${ready ? company?.companyCode : null}">
 <section th:replace="~{fragments :: showcase(${mode == null ? 'Know what happens next.' : mode.title}, ${mode == null ? 'Tasks, deadlines and the people doing the work, on one board your whole team can read.' : mode.text})}"></section>
 <main class="auth-side"><div class="auth-card">
-  <p class="auth-company" th:if="${company != null and (mode == null or mode.forCompany)}"><span class="company-mark" aria-hidden="true" th:text="${#strings.toUpperCase(#strings.substring(company.name, 0, 1))}">A</span><span><b th:text="${company.name}">Company</b><small th:text="${company.companyCode}">code</small></span><a th:href="@{/login(as=${mode?.key})}">Change</a></p>
+  <p class="auth-company" th:if="${company != null and (mode == null or mode.forCompany)}"><img class="company-logo" th:if="${!company.logoUrl.isEmpty()}" th:src="${company.logoUrl}" alt=""><span class="company-mark" th:if="${company.logoUrl.isEmpty()}" aria-hidden="true" th:text="${#strings.toUpperCase(#strings.substring(company.name, 0, 1))}">A</span><span><b th:text="${company.name}">Company</b><small th:text="${company.companyCode}">code</small></span><a th:href="@{/login(as=${mode?.key})}">Change</a></p>
   <h1 th:text="${mode == null ? 'Sign in' : mode.label}">Sign in</h1>
   <p class="lead" th:text="${mode == null ? 'Choose how you use ForgeBoard.' : (ready ? 'Sign in with your own email and password.' : 'First, tell us which company you work for.')}">Lead</p>
   <div class="alert success" role="status" th:if="${param.registered}">Your workspace is ready. Choose Company tech admin to sign in.</div>

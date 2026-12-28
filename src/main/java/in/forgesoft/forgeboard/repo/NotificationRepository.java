@@ -7,7 +7,7 @@ import java.util.Optional;
 
 public interface NotificationRepository extends JpaRepository<AppNotification, Long> {
     List<AppNotification> findTop30ByUserIdOrderByCreatedAtDesc(Long userId);
-    long countByUserIdAndReadFalse(Long userId);
+    List<AppNotification> findByUserIdAndReadFalse(Long userId);
     boolean existsByTaskIdAndUserIdAndType(Long taskId, Long userId, String type);
     Optional<AppNotification> findByTaskIdAndUserIdAndType(Long taskId, Long userId, String type);
     Optional<AppNotification> findByIdAndUserId(Long id, Long userId);

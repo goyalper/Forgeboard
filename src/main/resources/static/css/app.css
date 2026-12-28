@@ -136,7 +136,7 @@ input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 /* Billing and profile */
 .plan-now{display:flex;flex-wrap:wrap;align-items:center;gap:26px;margin-bottom:18px;padding:24px 26px;border-radius:var(--r);background:var(--side);color:var(--side-text)}.plan-now>div:first-child{flex:1;min-width:220px}.plan-now h2{color:#fff;font-size:22px}.plan-now>div b{font:700 30px var(--display);color:var(--gold);margin-right:8px}
 /* Hidden when the company's plan keeps board setup from this person's role. The server refuses it too. */
-.no-board-setup :is([data-cmd="board.new"],[data-cmd="board.edit"],[data-cmd="board.delete"],[data-cmd="group.new"],[data-column-menu]){display:none!important}
+.no-board-setup :is([data-cmd="board.new"],[data-cmd="board.edit"],[data-cmd="board.delete"]),.no-group-setup :is([data-cmd="group.new"],[data-column-menu]),.no-task-edit :is([data-cmd="task.new"],[data-add-task]){display:none!important}
 .plan-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin-bottom:18px}.plan-card{display:flex;flex-direction:column}.plan-card .btn{margin-top:auto}
 .nowrap{white-space:nowrap}.check-list{margin:0;padding:0;border:0}.check-list legend{padding:0;font-weight:600}.check-list .fine-print{margin:4px 0 8px}.form .check-line{display:flex;align-items:center;gap:10px;font-weight:400;padding:5px 0}.check-line input{width:18px;height:18px;margin:0;flex:none}
 .plan-card>p{color:var(--muted)}.plan-price{margin:16px 0;font:700 30px var(--display)}.plan-price small{color:var(--muted);font:400 14px var(--body)}.plan-card ul{margin:0 0 20px;padding-left:20px;line-height:1.9}
@@ -188,3 +188,12 @@ dialog{padding:0;border:0;color:var(--text);background:var(--surface);box-shadow
 }
 @media (max-width:560px){.role-links{grid-template-columns:1fr}h1{font-size:26px}.boards-shown{width:100%}.form-two,.codes{grid-template-columns:1fr}.setup{flex-direction:column;align-items:flex-start}.shortcut-groups{columns:1}.setting{flex-wrap:wrap}.board-tools,.filter{flex:1}.toolbar label{width:100%}.search-button span{font-size:14px}.modal-footer .btn{flex:1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Pictures, assignees, undo */
+.avatar{overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover}.photo-actions{display:flex;gap:8px;margin-top:10px}
+.company-logo{width:38px;height:38px;flex:none;object-fit:contain;border-radius:8px;background:#fff}.workspace-name .company-logo{display:block;margin-bottom:8px}.workspace-name .company-logo.hidden{display:none}
+.logo-large{width:72px;height:72px;flex:none;object-fit:contain;border-radius:8px;background:#fff}.logo-large.hidden{display:none}.company-panel{max-width:760px}
+.assignees{display:flex;align-items:center;margin-left:auto}.task-card-footer .assignees .avatar{margin-left:3px}.assignees small{margin-left:4px}.general-tag{padding:1px 8px;border-radius:99px;background:var(--sunken);color:var(--muted);font-size:12px}
+.assignee-pick{min-width:0;margin:0;padding:0;border:0}.assignee-pick legend{padding:0;margin-bottom:6px;font-weight:600}.assignee-pick>div{display:flex;flex-wrap:wrap;gap:8px;max-height:168px;overflow-y:auto;padding:3px}.form .assignee-pick label{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border:1px solid var(--line);border-radius:99px;font-weight:400;cursor:pointer}.form .assignee-pick label:has(:checked){border-color:var(--accent);background:var(--sunken)}.assignee-pick input{width:16px;height:16px;margin:0;flex:none}.assignee-pick>small{display:block;margin-top:6px;color:var(--muted)}
+.task-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.facts{display:flex;flex-wrap:wrap;gap:12px 32px;margin:0}.facts dt{color:var(--muted);font-size:13px}.facts dd{margin:0;font-weight:600}
+.flip{transform:scaleX(-1)}.icon-btn:disabled{opacity:.4;cursor:default}.toast button{margin-left:12px;padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}

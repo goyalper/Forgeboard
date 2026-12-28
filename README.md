@@ -8,10 +8,10 @@ This revision replaces the earlier UI prototype with a server-backed application
 
 - Account registration, sign-in with a password or Google, optional two-factor authentication, BCrypt password storage, logout, profile details, and password changes.
 - A workspace is created for each new account, with a 30-day trial. Trial expiry is checked on the server for write operations.
-- Workspace membership and roles (`OWNER`, `ADMIN`, `MANAGER`, `MEMBER`). Owners/admins can create member accounts and change roles or remove members.
+- Workspace membership and roles (`OWNER`, `ADMIN`, `MANAGER`, `MEMBER`). Tech admins manage everyone; managers manage the employees of their department. See **Who can do what**.
 - Workspace-scoped boards, dynamic groups/columns, task creation/editing/deletion, task movement by drag and drop, and a table/list view.
 - Default subtasks per group, drag-and-drop group order, and several boards on one screen.
-- Task priority, assignee, due date, description, subtasks (checklists), comments, and private task attachments.
+- Task priority, several assignees, due date, description, subtasks (checklists), comments, and private task attachments.
 - WebSocket board-change broadcasts and temporary 90-second field locks. JPA optimistic versioning helps reject stale task updates.
 - Workspace dashboard and live-data analytics for task counts, completion, overdue tasks, priority and assignee workload.
 - Support ticket creation, status tracking, optional private attachments, and optional SMTP notification to the configured support address.
@@ -56,6 +56,8 @@ Or start it with the setting already on:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\start-demo.ps1
 ```
+
+To keep it on for this computer however the app is started, put `app.demo.enabled=true` in `config/application.properties` (ignored by git). Delete that file to turn it off.
 
 The same setting also creates one login for each sign-in type, all with the demo password, and a "Demo Company" with sample tasks:
 
@@ -148,11 +150,36 @@ mvn spring-boot:run
 
 Company types first ask for the company code, for example `/login?as=manager&company=acme`. Tech admins copy these links, or change the code, from their Overview. An account is refused on another role's or company's screen. Every company gets a code from its name; companies from before this feature get one at the next start. A tech admin who doesn't know the code can sign in without it.
 
-The screen never grants anything: permissions come from the stored role. Whether managers and employees can also change boards and groups depends on the company's plan.
+The screen never grants anything: permissions come from the stored role. Whether managers can change boards and groups, and whether they can let employees change groups, depends on the company's plan.
+
+## Who can do what
+
+| | Tech admin | Manager | Employee / executive |
+| --- | --- | --- | --- |
+| Own profile and photo | Yes | Yes | Yes |
+| Company profile, logo and code | Yes | No | No |
+| People | Everyone except the company owner; roles and departments | Add, edit and remove employees of their department | No |
+| Tasks they see | All | General tasks, their own, their department's, and those they created | General tasks and those assigned to them |
+| Create, edit, assign, delete tasks | Yes, to anyone | Yes, to themselves and their department | No |
+| Move tasks, subtasks, comments, files | Yes | Yes | Yes, on tasks they see |
+| Groups (columns) | Yes | Yes, if the plan allows | Only if their manager or a tech admin allows it, and the plan does |
+| Boards | Yes | Yes, if the plan allows | No |
+
+- **Departments:** a department is a manager and their employees. Tech admins set it under **People > Edit**. Until someone has a department, only tech admins manage them and see their tasks.
+- **General tasks** have nobody assigned; everyone in the company sees them.
+- The rules also apply to search, calendar, activity, log downloads, analytics, files and notifications. A task someone can't see answers "not found".
+- Tasks of a removed person go to their manager, or to whoever removed them, unless others share the task.
+- Assignees are linked by account. Older tasks that only had a name are linked at the first start; if the name matches nobody, only tech admins and the manager who created the task see it.
+
+## Undo and redo
+
+Use the arrows on the board, `Ctrl+Z` and `Ctrl+Y` for your own task changes: creating, editing, moving and deleting. The list is kept until the page is closed or reloaded, and holds 50 steps. A step is refused if somebody has changed the same thing since. Subtasks added by a group, or a repeat created by finishing a task, are not taken back.
+
+Deleted tasks are kept for 7 days with their comments, subtasks and files. The person who deleted one, or a tech admin, can also restore it from **Activity > Task history**. Deleting a board is final.
 
 ## Plans and limits
 
-The application owner manages plans under **Platform console > Plans**: name, description, monthly price, how many people and boards are allowed, whether managers and employees can create, change, and delete boards and groups, and whether the plan is on sale. Tech admins can always change boards, and every role can work on tasks. Plans are hidden rather than deleted.
+The application owner manages plans under **Platform console > Plans**: name, description, monthly price, how many people and boards are allowed, whether managers can change boards and groups, whether they can let chosen employees change groups, and whether the plan is on sale. Tech admins can always change boards, and every role can work on tasks. Plans are hidden rather than deleted.
 
 - **A purchase keeps its terms.** The limits are copied when a plan is bought and stay the same until its validity ends, whatever the application owner changes later. Companies that paid before this feature keep the terms in force at the first start with it.
 - **After validity ends**, the company can still read its work but must buy a plan that is on sale to keep editing.
@@ -209,14 +236,16 @@ If mail delivery fails, the change itself is kept and a warning is logged; the e
 - **Task history:** Each task shows its full lifecycle: who changed what (old and new values), and how long it spent in each group. History stays available from the Activity history page after a task is deleted. Tasks from before this version show only what was recorded at the time.
 - **Log downloads:** The Activity history page downloads CSV logs for one board or all boards. *Task-wise* logs list every event task by task; *column-wise* logs list every event group by group, showing when tasks entered and left. A single task's log can be downloaded from its details. Times use `APP_TIME_ZONE`. Events recorded before this version have no group, so column-wise logs list them under "Not recorded".
 - **Recurring tasks:** A task can repeat daily, weekly, monthly, or yearly, with an interval and optional end date. The next occurrence is created when the current instance is done (see **Done tasks** above). This is completion-driven recurrence; an overdue, unfinished occurrence does not automatically spawn its successor.
-- **One-day reminder:** Reminder is enabled by default on tasks. The scheduler checks hourly for tasks due tomorrow and creates a persistent in-app notification for the selected workspace member when the assignee name matches a member; otherwise it notifies the task creator. A reminder is generated once per task/user. Email delivery also occurs when SMTP is configured. The scheduler requires the Spring Boot process to be running. Configure `APP_TIME_ZONE` (defaults to `Asia/Kolkata`) to match the team's timezone.
+- **One-day reminder:** Reminder is enabled by default on tasks. The scheduler checks hourly for tasks due tomorrow and creates a persistent in-app notification for everyone assigned to the task. For a general task it notifies the person who created it.
 - **Keyboard shortcuts:** Every action has one. Press `?` for the full list or `Ctrl/⌘ + K` to search tasks and commands. On a board, the arrow keys select a task and `Shift` with an arrow moves it. Single-key shortcuts pause while typing. They are all defined in `static/js/shortcuts.js`.
 
 To enable email reminders, see the Enable email section above. In-app notifications do not require SMTP.
 
 ## Main API routes
 
-- `GET /api/dashboard` returns the start page data for the signed-in role; `PATCH /api/company` changes the company code (tech admins only).
+- `GET /api/dashboard` returns the start page data for the signed-in role; `GET|PUT /api/company` reads and saves the company profile (name, address, phone, email, website, GST number), `PATCH /api/company` changes the company code and `POST|DELETE /api/company/logo` the logo (tech admins only).
+- `POST|DELETE /api/me/photo` sets your photo; `GET|POST /api/members`, `PATCH|DELETE /api/members/{id}` manage people.
+- Tasks take `assigneeIds` (user ids; an empty list makes a general task). `POST /api/tasks/{id}/restore` undoes a delete.
 - `GET /api/platform/plans`, `POST /api/platform/plans`, `PUT /api/platform/plans/{id}`, `PUT /api/platform/workspaces/{id}/plan` (application owner only)
 - `GET /api/health`, `GET /api/me`, `PATCH /api/me`, `POST /api/me/password`, `DELETE /api/me/google`
 - `POST /api/me/two-factor/setup`, `/enable`, `/disable`, `/recovery-codes`

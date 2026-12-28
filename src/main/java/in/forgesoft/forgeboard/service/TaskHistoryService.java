@@ -32,9 +32,11 @@ public class TaskHistoryService {
     private final ColumnRepository columns;
     private final ActivityLogRepository logs;
     private final WorkspaceService workspace;
+    private final TaskAccess access;
 
     public TaskHistoryService(TaskRepository tasks, ColumnRepository columns,
-                              ActivityLogRepository logs, WorkspaceService workspace) {
+                              ActivityLogRepository logs, WorkspaceService workspace, TaskAccess access) {
+        this.access = access;
         this.tasks = tasks;
         this.columns = columns;
         this.logs = logs;
@@ -90,9 +92,9 @@ public class TaskHistoryService {
     /** History stays readable after a task is deleted, but only inside the workspace that owned it. */
     public List<ActivityLog> eventsOf(Long taskId) {
         Task task = tasks.findById(taskId).orElse(null);
-        if (task != null) workspace.requireBoard(task.getBoardId());
+        if (task != null) access.requireVisible(task);
         List<ActivityLog> events = logs.findByWorkspaceIdAndTaskIdOrderByIdAsc(workspace.currentWorkspace().getId(), taskId);
-        if (task == null && events.isEmpty()) {
+        if (task == null && (events.isEmpty() || access.readableHistory().filter(ids -> !ids.contains(taskId)).isPresent())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Task not found.");
         }
         return events;
@@ -103,7 +105,7 @@ public class TaskHistoryService {
         Task task = tasks.findById(taskId).orElse(null);
 
         Instant deletedAt = events.stream().filter(e -> "TASK_DELETED".equals(e.getAction()))
-                .map(ActivityLog::getCreatedAt).findFirst().orElse(null);
+                .map(ActivityLog::getCreatedAt).reduce((a, b) -> b).orElse(null);
         List<Stage> stages = stages(events, deletedAt, task == null);
         boolean complete = !events.isEmpty() && isCreation(events.get(0)) && groupChangeIn(events.get(0)) != null;
         Instant createdAt = task != null ? task.getCreatedAt()

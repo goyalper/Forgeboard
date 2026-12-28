@@ -11,6 +11,9 @@ const PRIORITIES=['LOW','MEDIUM','HIGH','URGENT'];
 const ROLE_NAMES={OWNER:'Company owner',ADMIN:'Tech admin',MANAGER:'Manager',MEMBER:'Employee'};
 const roleName=r=>ROLE_NAMES[r]||titleCase(r);
 const canSetUpBoards=()=>state.me?.canSetUpBoards!==false;
+const canManageGroups=()=>!!state.me?.canManageGroups;
+/** Managers and tech admins create, edit and delete tasks; employees work on them. */
+const canEditTasks=()=>!!state.me&&state.me.role!=='MEMBER';
 const isAdmin=()=>['OWNER','ADMIN'].includes(state.me?.role);
 function startOfMonth(offset=0,from=new Date()){return new Date(from.getFullYear(),from.getMonth()+offset,1);}
 
@@ -27,20 +30,21 @@ async function api(path,method='GET',body){
 }
 /** Runs an action and shows its error, if any, as a message. */
 async function attempt(action){try{return await action();}catch(e){toast(e.message,'error');}}
-function toast(message,type='success'){
+function toast(message,type='success',action){
   const el=document.createElement('div');el.className='toast '+type;el.textContent=message;
+  if(action){const b=document.createElement('button');b.type='button';b.textContent=action[0];b.onclick=()=>{el.remove();action[1]();};el.append(b);}
   const stack=$('#toastStack');stack.append(el);
   // Reopening puts the messages above any dialog that is open.
   if(stack.hidePopover){if(stack.matches(':popover-open'))stack.hidePopover();stack.showPopover();}
-  setTimeout(()=>el.remove(),4200);
+  setTimeout(()=>el.remove(),action?9000:4200);
 }
 function initials(name){return (name||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();}
-function avatar(name,color,size=''){return name&&name!=='Unassigned'?`<span class="avatar ${size}" style="${/^#[0-9a-f]{6}$/i.test(color||'')?'background:'+color:''}" title="${escapeHtml(name)}">${escapeHtml(initials(name))}</span>`:`<span class="avatar none ${size}" title="Unassigned">–</span>`;}
+function avatar(name,color,size='',photo=''){return photo?`<span class="avatar ${size}" title="${escapeHtml(name)}"><img src="${escapeHtml(photo)}" alt=""></span>`:name&&name!=='Unassigned'?`<span class="avatar ${size}" style="${/^#[0-9a-f]{6}$/i.test(color||'')?'background:'+color:''}" title="${escapeHtml(name)}">${escapeHtml(initials(name))}</span>`:`<span class="avatar none ${size}" title="Unassigned">–</span>`;}
 function friendlyDate(date){return date?new Date(date+'T00:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'}):'No due date';}
 function isoDate(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 
 // ---- Views, dialogs
-const VIEWS={overview:loadOverview,board:refreshBoard,calendar:loadCalendar,history:loadHistory,analytics:loadAnalytics,team:loadMembers,billing:loadBilling,support:loadTickets,profile:()=>loadProfile(),platform:loadPlatform};
+const VIEWS={overview:loadOverview,board:refreshBoard,calendar:loadCalendar,history:loadHistory,analytics:loadAnalytics,team:loadMembers,company:loadCompany,billing:loadBilling,support:loadTickets,profile:()=>loadProfile(),platform:loadPlatform};
 function showView(name){
   if(!$('#view-'+name))return;
   state.view=name;
@@ -82,9 +86,9 @@ $('#modal').addEventListener('click',e=>{if(e.target===$('#modal')||e.target.clo
 async function bootstrap(){
   const hour=new Date().getHours();$('#greeting').textContent='Good '+(hour<12?'morning':hour<17?'afternoon':'evening');
   await attempt(async()=>{
-    state.me=await api('/me');showIdentity();document.body.classList.toggle('no-board-setup',!canSetUpBoards());
+    state.me=await api('/me');showIdentity();const hide=(name,on)=>document.body.classList.toggle(name,on);hide('no-board-setup',!canSetUpBoards());hide('no-group-setup',!canManageGroups());hide('no-task-edit',!canEditTasks());
     await Promise.all([loadBoards(),loadMembers()]);
-    if(!isAdmin())$$('[data-cmd="member.new"]').forEach(b=>b.classList.add('hidden'));
+    if(!canEditTasks())$$('[data-cmd="member.new"],#peopleNote').forEach(b=>b.classList.add('hidden'));
     setupRealtime();loadNotifications();
     const params=new URLSearchParams(location.search);history.replaceState(null,'',location.pathname);
     if(params.has('task'))return openTaskAnywhere(Number(params.get('task')));
@@ -95,7 +99,15 @@ async function bootstrap(){
 function showIdentity(){
   $('#sidebarName').textContent=$('#greetingName').textContent=state.me.name;$('#sidebarEmail').textContent=state.me.email;
   $('#roleName').textContent=state.me.platformRole==='PLATFORM_OWNER'?'Application owner':roleName(state.me.role);
-  for(const id of ['#sidebarAvatar','#topAvatar','#profileAvatar']){$(id).textContent=initials(state.me.name);$(id).style.background=state.me.avatarColor||'';}
+  for(const id of ['#sidebarAvatar','#topAvatar','#profileAvatar']){const el=$(id),photo=state.me.photo;el.innerHTML=photo?`<img src="${escapeHtml(photo)}" alt="">`:escapeHtml(initials(state.me.name));el.style.background=photo?'':state.me.avatarColor||'';}
+  $('#companyName').textContent=state.me.workspace.name;
+  const logo=$('#companyLogo');logo.classList.toggle('hidden',!state.me.workspace.logo);if(state.me.workspace.logo)logo.src=state.me.workspace.logo;
+}
+/** Asks for a picture and saves it. */
+function choosePicture(path,done){
+  const input=document.createElement('input');input.type='file';input.accept='image/png,image/jpeg,image/webp';
+  input.onchange=()=>attempt(async()=>{const file=input.files[0];if(!file)return;if(file.size>2*1024*1024)throw new Error('Pictures must be 2 MB or smaller.');const form=new FormData();form.append('file',file);await api(path,'POST',form);await done();});
+  input.click();
 }
 async function openTaskAnywhere(id,boardId){
   if(!boardId)boardId=(await api(`/tasks/${id}`)).boardId;
@@ -116,10 +128,10 @@ async function loadBoards(){
 /** Tech admins see their company's sign-in links and roles, managers see each person's load. */
 function showRolePanel(home){
   const box=$('#rolePanel');box.classList.toggle('hidden',home.mode==='EMPLOYEE');
-  if(home.mode==='MANAGER')box.innerHTML=`<div class="panel-heading"><div><h2>Your team</h2><p>People with late work come first.</p></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Person</th><th>Open</th><th>Late</th><th>Done</th></tr></thead><tbody>${home.team.map(p=>`<tr><td><div class="person-cell">${avatar(p.name,p.avatarColor)}<span><b>${escapeHtml(p.name)}</b><small>${p.role?escapeHtml(roleName(p.role)):'Nobody is working on these'}</small></span></div></td><td>${p.open}</td><td class="${p.overdue?'overdue':''}">${p.overdue}</td><td>${p.done}</td></tr>`).join('')}</tbody></table></div>`;
+  if(home.mode==='MANAGER')box.innerHTML=`<div class="panel-heading"><div><h2>Your team</h2><p>Your department, with late work first.</p></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Person</th><th>Open</th><th>Late</th><th>Done</th></tr></thead><tbody>${home.team.map(p=>`<tr><td><div class="person-cell">${avatar(p.name,p.avatarColor,'',p.photo)}<span><b>${p.role?escapeHtml(p.name):'General tasks'}</b><small>${p.role?escapeHtml(roleName(p.role)):'Not assigned, so everyone sees them'}</small></span></div></td><td>${p.open}</td><td class="${p.overdue?'overdue':''}">${p.overdue}</td><td>${p.done}</td></tr>`).join('')}</tbody></table></div>`;
   if(home.mode!=='ADMIN')return;
   const link=as=>`${location.origin}/login?as=${as}&company=${home.code}`,n=home.people;
-  box.innerHTML=`<div class="panel-heading"><div><h2>Your company's sign-in</h2><p>Company code <b class="company-code">${escapeHtml(home.code)}</b>. Send each person the link for their role.</p></div><button class="btn btn-quiet" id="changeCode">Change code</button></div>
+  box.innerHTML=`<div class="panel-heading"><div><h2>Your company's sign-in</h2><p>Company code <b class="company-code">${escapeHtml(home.code)}</b>. Send each person the link for their role.</p></div><div class="heading-actions"><button class="btn btn-quiet" data-cmd="go.company" data-no-hint>Company profile</button><button class="btn btn-quiet" id="changeCode">Change code</button></div></div>
     <div class="role-links">${[['admin','Tech admins',n.OWNER+n.ADMIN],['manager','Managers',n.MANAGER],['employee','Employees',n.MEMBER]].map(([as,label,count])=>`<div><b>${count}</b><span>${label}</span><button class="btn btn-secondary" data-copy-link="${as}">Copy sign-in link</button></div>`).join('')}</div>`;
   $$('[data-copy-link]').forEach(b=>b.onclick=()=>attempt(async()=>{await navigator.clipboard.writeText(link(b.dataset.copyLink));toast('Sign-in link copied.');}));
   $('#changeCode').onclick=()=>formModal('Change company code',`<label>Company code<input name="code" value="${escapeHtml(home.code)}" required minlength="3" maxlength="40" autofocus autocapitalize="none" spellcheck="false"><small>Letters, digits and hyphens. Links with the old code stop working.</small></label>`,'Save code',async f=>{await api('/company','PATCH',f);toast('Company code changed.');return loadOverview;});
@@ -196,16 +208,22 @@ function renderBoard(){
   if(focused)$(`#view-board [data-task="${focused}"]`)?.focus();else if(focusedMenu)$(`[data-column-menu="${focusedMenu}"]`)?.focus();
 }
 function boardHead(b,count){return `<header class="board-section-head"><h2>${escapeHtml(b.name)}</h2><span class="column-count">${plural(count,'task')}</span><button class="btn btn-quiet" data-cmd="group.new" data-no-hint>${icon('plus')}Add group</button><button class="icon-btn" data-cmd="board.edit" data-no-hint>${icon('edit')}</button><button class="icon-btn" data-cmd="board.delete" data-no-hint>${icon('trash')}</button><button class="icon-btn" data-hide-board="${b.id}" aria-label="Hide ${escapeHtml(b.name)}" title="Hide this board">${icon('close')}</button></header>`;}
-function kanban(id,tasks){return `<div class="kanban-board" data-track="${id}">${boardColumns(id).map(col=>{const rows=columnTasks(tasks,col.id);return `<section class="column" data-col="${col.id}" aria-label="${escapeHtml(col.name)}"><div class="column-head" ${canSetUpBoards()?'draggable="true" title="Drag to reorder group"':''} data-column-drag="${col.id}"><span class="grip">${icon('grip')}</span><strong>${escapeHtml(col.name)}</strong><span class="column-count">${rows.length}</span>${col.finished?`<span class="done-mark" title="Tasks in this group count as done">${icon('check')}</span>`:''}<button class="icon-btn" data-column-menu="${col.id}" aria-label="Edit group ${escapeHtml(col.name)}" title="Edit group (G)">${icon('more')}</button></div><div class="task-list" data-drop="${col.id}">${rows.map(taskCard).join('')||'<div class="column-empty">No tasks here</div>'}</div><button class="column-add" data-add-task="${col.id}">Add a task</button></section>`;}).join('')||empty('This board has no groups yet. Add a group to begin.')}</div>`;}
-function assigneeAvatar(name){return avatar(name,state.members.find(m=>m.name===name)?.avatarColor,'mini');}
+function kanban(id,tasks){return `<div class="kanban-board" data-track="${id}">${boardColumns(id).map(col=>{const rows=columnTasks(tasks,col.id);return `<section class="column" data-col="${col.id}" aria-label="${escapeHtml(col.name)}"><div class="column-head" ${canManageGroups()?'draggable="true" title="Drag to reorder group"':''} data-column-drag="${col.id}"><span class="grip">${icon('grip')}</span><strong>${escapeHtml(col.name)}</strong><span class="column-count">${rows.length}</span>${col.finished?`<span class="done-mark" title="Tasks in this group count as done">${icon('check')}</span>`:''}<button class="icon-btn" data-column-menu="${col.id}" aria-label="Edit group ${escapeHtml(col.name)}" title="Edit group (G)">${icon('more')}</button></div><div class="task-list" data-drop="${col.id}">${rows.map(taskCard).join('')||'<div class="column-empty">No tasks here</div>'}</div><button class="column-add" data-add-task="${col.id}">Add a task</button></section>`;}).join('')||empty('This board has no groups yet. Add a group to begin.')}</div>`;}
+const memberAvatar=(m,size='')=>avatar(m?.name||'Former member',m?.avatarColor,size,m?.photo);
+/** Up to three faces, then a count. A general task shows none. */
+function assigneeAvatars(t){
+  const ids=t.assigneeIds;if(!ids.length)return `<span class="assignees">${t.general?'<span class="general-tag" title="Not assigned to anyone, so everyone sees it">General</span>':avatar(t.assignee,'','mini')}</span>`;
+  return `<span class="assignees" title="${escapeHtml(t.assignee)}">${ids.slice(0,3).map(id=>memberAvatar(state.members.find(m=>m.id===id),'mini')).join('')}${ids.length>3?`<small>+${ids.length-3}</small>`:''}</span>`;
+}
 /** The server decides which groups count as done: the last one, or one named like Done. */
 const isDone=t=>!!state.columns.find(c=>c.id===t.columnId)?.finished;
 const doneMark=t=>isDone(t)?`<span class="done-mark" title="Done">${icon('check')}</span>`:'';
 const isLate=t=>!isDone(t)&&t.dueDate&&t.dueDate<isoDate(new Date());
 const repeats=t=>t.recurrenceType&&t.recurrenceType!=='NONE';
-function taskCard(t){return `<article class="task-card ${isDone(t)?'is-done':''}" draggable="true" tabindex="0" role="button" data-task="${t.id}"><b class="task-card-title">${doneMark(t)}${escapeHtml(t.title)}${repeats(t)?` <span title="Repeats">${icon('repeat')}</span>`:''}</b>${t.description?`<p class="task-card-desc">${escapeHtml(t.description)}</p>`:''}<div class="task-card-footer">${priorityTag(t.priority)}${t.dueDate?`<span class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</span>`:''}${t.subtaskCount?`<span class="subtask-count ${t.subtasksDone===t.subtaskCount?'done':''}" title="${t.subtasksDone} of ${t.subtaskCount} subtasks done">${icon('check')}${t.subtasksDone}/${t.subtaskCount}</span>`:''}${assigneeAvatar(t.assignee)}</div></article>`;}
-function taskTable(tasks){return `<div class="panel flush"><table class="data-table"><thead><tr><th>Task</th><th>Group</th><th>Priority</th><th>Assignee</th><th>Due date</th></tr></thead><tbody>${tasks.map(t=>`<tr data-task="${t.id}" data-row tabindex="0"><td>${doneMark(t)}<b>${escapeHtml(t.title)}</b></td><td>${escapeHtml(state.columns.find(c=>c.id===t.columnId)?.name||'–')}</td><td>${priorityTag(t.priority)}</td><td>${escapeHtml(t.assignee||'Unassigned')}</td><td class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</td></tr>`).join('')||'<tr><td colspan="5" class="table-empty">No matching tasks.</td></tr>'}</tbody></table></div>`;}
-async function moveTask(id,columnId,position){return attempt(async()=>{await api(`/tasks/${id}/move`,'POST',{columnId,position});const task=()=>state.tasks.find(t=>t.id===id),before=task();const wasDone=before&&isDone(before);await refreshBoard();if(!wasDone&&task()&&isDone(task()))toast(`“${task().title}” is done.`);});}
+function taskCard(t){return `<article class="task-card ${isDone(t)?'is-done':''}" draggable="true" tabindex="0" role="button" data-task="${t.id}"><b class="task-card-title">${doneMark(t)}${escapeHtml(t.title)}${repeats(t)?` <span title="Repeats">${icon('repeat')}</span>`:''}</b>${t.description?`<p class="task-card-desc">${escapeHtml(t.description)}</p>`:''}<div class="task-card-footer">${priorityTag(t.priority)}${t.dueDate?`<span class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</span>`:''}${t.subtaskCount?`<span class="subtask-count ${t.subtasksDone===t.subtaskCount?'done':''}" title="${t.subtasksDone} of ${t.subtaskCount} subtasks done">${icon('check')}${t.subtasksDone}/${t.subtaskCount}</span>`:''}${assigneeAvatars(t)}</div></article>`;}
+function taskTable(tasks){return `<div class="panel flush"><table class="data-table"><thead><tr><th>Task</th><th>Group</th><th>Priority</th><th>Assigned to</th><th>Due date</th></tr></thead><tbody>${tasks.map(t=>`<tr data-task="${t.id}" data-row tabindex="0"><td>${doneMark(t)}<b>${escapeHtml(t.title)}</b></td><td>${escapeHtml(state.columns.find(c=>c.id===t.columnId)?.name||'–')}</td><td>${priorityTag(t.priority)}</td><td>${t.general?'General':escapeHtml(t.assignee)}</td><td class="${isLate(t)?'overdue':''}">${friendlyDate(t.dueDate)}</td></tr>`).join('')||'<tr><td colspan="5" class="table-empty">No matching tasks.</td></tr>'}</tbody></table></div>`;}
+const placeOf=t=>({columnId:t.columnId,position:columnTasks(state.tasks,t.columnId).findIndex(x=>x.id===t.id)});
+async function moveTask(id,columnId,position){return attempt(async()=>{const task=()=>state.tasks.find(t=>t.id===id),before=task(),from=before&&placeOf(before),wasDone=before&&isDone(before);await api(`/tasks/${id}/move`,'POST',{columnId,position});await refreshBoard();if(from&&task()){const to=placeOf(task());if(from.columnId!==to.columnId||from.position!==to.position)remember({kind:'move',id,title:before.title,before:from,after:to});}if(!wasDone&&task()&&isDone(task()))toast(`“${task().title}” is done.`);});}
 /** Moves a group so that it ends up at index "to" on its own board. */
 async function moveColumn(id,to){
   const boardId=state.columns.find(c=>c.id===id)?.boardId,order=boardColumns(boardId).map(c=>c.id),from=order.indexOf(id);
@@ -280,19 +298,24 @@ $$('[data-board-view]').forEach(b=>b.onclick=()=>setBoardView(b.dataset.boardVie
 // ---- Tasks
 const option=(value,label,chosen)=>`<option value="${escapeHtml(value)}" ${chosen?'selected':''}>${escapeHtml(label)}</option>`;
 function taskFields(t,locked=''){
-  const names=[...new Set(['Unassigned',...state.members.map(m=>m.name),t.assignee||'Unassigned'])];
   return `<label>Task name<input name="title" value="${escapeHtml(t.title||'')}" placeholder="What needs to get done?" required maxlength="240" ${locked||'autofocus'}></label>
   <label>Description<textarea name="description" placeholder="Details, context or acceptance criteria" ${locked}>${escapeHtml(t.description||'')}</textarea></label>
   <div class="form-two"><label>Group<select name="columnId">${boardColumns(t.boardId).map(c=>option(c.id,c.name,t.columnId===c.id)).join('')}</select></label><label>Priority<select name="priority">${PRIORITIES.map(p=>option(p,titleCase(p),(t.priority||'MEDIUM')===p)).join('')}</select></label></div>
-  <div class="form-two"><label>Assignee<select name="assignee">${names.map(n=>option(n,n,(t.assignee||'Unassigned')===n)).join('')}</select></label><label>Due date<input type="date" name="dueDate" value="${t.dueDate||''}"></label></div>
+  ${assigneeField(t.assigneeIds||[])}
+  <div class="form-two"><label>Due date<input type="date" name="dueDate" value="${t.dueDate||''}"></label></div>
   <details class="repeat-box" ${repeats(t)?'open':''}><summary>Repeat and reminder</summary>
     <div class="form-two"><label>Repeat<select name="recurrenceType">${[['NONE','Does not repeat'],['DAILY','Daily'],['WEEKLY','Weekly'],['MONTHLY','Monthly'],['YEARLY','Yearly']].map(([v,l])=>option(v,l,(t.recurrenceType||'NONE')===v)).join('')}</select></label><label>Every<input type="number" name="recurrenceInterval" min="1" max="365" value="${t.recurrenceInterval||1}"></label></div>
     <div class="form-two"><label>Repeat until<input type="date" name="recurrenceEndDate" value="${t.recurrenceEndDate||''}"></label></div>
-    <label class="check"><input type="checkbox" name="reminderEnabled" ${t.reminderEnabled!==false?'checked':''}> Remind the assignee one day before</label>
+    <label class="check"><input type="checkbox" name="reminderEnabled" ${t.reminderEnabled!==false?'checked':''}> Remind the people assigned one day before</label>
     <p class="fine-print">The next task is created when this one is done, which means it reaches the last group of the board, or one named Done, Completed or Closed.</p></details>`;
 }
-const taskBody=f=>({...f,columnId:Number(f.columnId),recurrenceInterval:Number(f.recurrenceInterval||1),reminderEnabled:f.reminderEnabled==='on'});
-function openTaskForm(columnId){const {boardId}=state.columns.find(c=>c.id===columnId);formModal(onBoard('New task',boardId),taskFields({columnId,boardId}),'Create task',async f=>{const t=await api(`/boards/${boardId}/tasks`,'POST',taskBody(f));state.focusTask=t.id;toast('Task created.');return()=>showView('board');});}
+/** People this person can't assign stay on the task and are shown without a choice. */
+function assigneeField(ids){
+  const people=[...state.members.filter(m=>m.canAssign||ids.includes(m.id)),...ids.filter(id=>!state.members.some(m=>m.id===id)).map(id=>({id,name:'Former member',canAssign:true}))];
+  return `<fieldset class="assignee-pick"><legend>Assigned to</legend><div>${people.map(m=>`<label><input type="checkbox" name="assigneeIds" value="${m.id}" ${ids.includes(m.id)?'checked':''} ${m.canAssign?'':'disabled'}>${memberAvatar(m,'mini')}<span>${escapeHtml(m.name)}${m.id===state.me.id?' (you)':''}</span></label>`).join('')}</div><small>Choose everyone who works on it. Only they, their manager and tech admins see it. With nobody chosen it is a general task for everyone.</small></fieldset>`;
+}
+const taskBody=f=>({...f,assigneeIds:$$('#modal [name=assigneeIds]:checked').map(x=>Number(x.value)),columnId:Number(f.columnId),recurrenceInterval:Number(f.recurrenceInterval||1),reminderEnabled:f.reminderEnabled==='on'});
+function openTaskForm(columnId){const {boardId}=state.columns.find(c=>c.id===columnId);formModal(onBoard('New task',boardId),taskFields({columnId,boardId}),'Create task',async f=>{const t=await api(`/boards/${boardId}/tasks`,'POST',taskBody(f));state.focusTask=t.id;remember({kind:'create',id:t.id,title:t.title});toast('Task created.');return()=>showView('board');});}
 async function newTask(){
   if(!state.boardId)return toast('Create a board first.','error');
   const column=Number(document.activeElement?.closest?.('.column')?.dataset.col)||undefined;
@@ -301,19 +324,24 @@ async function newTask(){
   if(!columns.length)return toast('Add a group to this board first.','error');
   openTaskForm(column??columns[0].id);
 }
-async function deleteTask(id,title){if(!await confirmAction(`Delete “${title}” with its comments and files?`))return;await attempt(async()=>{await api(`/tasks/${id}`,'DELETE');if($('#modal').open)closeModal();await refreshBoard();toast('Task deleted.');});}
+async function deleteTask(id,title){if(!canEditTasks())return;if(!await confirmAction(`Delete “${title}”? You can undo this until you close or reload the page.`))return;await attempt(async()=>{await api(`/tasks/${id}`,'DELETE');if($('#modal').open)closeModal();remember({kind:'delete',id,title});await refreshBoard();toast('Task deleted.','success',['Undo',undo]);});}
+/** What an employee sees instead of the edit form: the details, and the one thing they can change. */
+function taskFacts(t){
+  const facts=[['Assigned to',t.general?'Everyone (general task)':t.assignee],['Priority',titleCase(t.priority)],['Due date',friendlyDate(t.dueDate)],...(repeats(t)?[['Repeats',titleCase(t.recurrenceType)]]:[])];
+  return `${t.description?`<p class="task-text">${escapeHtml(t.description)}</p>`:''}<dl class="facts">${facts.map(([k,v])=>`<div><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl><label>Group<select name="columnId">${boardColumns(t.boardId).map(c=>option(c.id,c.name,t.columnId===c.id)).join('')}</select></label>`;
+}
 async function openTask(id){return attempt(async()=>{
   releaseTaskLocks();
   const task=await api(`/tasks/${id}`);state.taskId=id;let locked='';
-  for(const field of ['title','description']){try{await api(`/tasks/${id}/locks`,'POST',{field});state.locks.push(field);}catch{locked='disabled';}}
+  if(canEditTasks())for(const field of ['title','description']){try{await api(`/tasks/${id}/locks`,'POST',{field});state.locks.push(field);}catch{locked='disabled';}}
   showModal(task.title,`${locked?'<div class="alert info">Someone else is editing this task, so its name and description are read-only for now.</div>':''}
-  <form id="detailForm" class="form">${taskFields(task,locked)}<div class="modal-footer"><button type="button" class="btn btn-danger left" data-cmd="dialog.delete" id="deleteTask">Delete task</button><button type="button" class="btn btn-secondary" data-close>Close</button><button class="btn btn-primary" type="submit">Save task</button></div></form>
+  <form id="detailForm" class="form">${canEditTasks()?taskFields(task,locked):taskFacts(task)}<div class="modal-footer">${canEditTasks()?'<button type="button" class="btn btn-danger left" data-cmd="dialog.delete" id="deleteTask">Delete task</button>':''}<button type="button" class="btn btn-secondary" data-close>Close</button><button class="btn btn-primary" type="submit">Save task</button></div></form>
   <div class="detail-section"><h3>Subtasks</h3><div id="checklistRows"></div><form id="checklistForm" class="inline-add"><input name="text" placeholder="Add a subtask" aria-label="New subtask" required maxlength="255"><button class="btn btn-secondary" type="submit">Add</button></form></div>
   <div class="detail-section"><h3>Comments</h3><div id="commentRows"></div><form id="commentForm" class="inline-add"><input name="message" placeholder="Write a comment" aria-label="New comment" required maxlength="4000"><button class="btn btn-secondary" type="submit">Send</button></form></div>
-  <div class="detail-section"><h3>Files</h3><div id="fileRows"></div><form id="taskFileForm" class="inline-add"><input type="file" name="file" aria-label="File to attach" required><button class="btn btn-secondary" type="submit">Upload</button></form><p class="fine-print">Up to 20 MB each. Only people in this workspace can open them.</p></div>
+  <div class="detail-section"><h3>Files</h3><div id="fileRows"></div><form id="taskFileForm" class="inline-add"><input type="file" name="file" aria-label="File to attach" required><button class="btn btn-secondary" type="submit">Upload</button></form><p class="fine-print">Up to 20 MB each. Only people who see this task can open them.</p></div>
   <div class="detail-section"><h3>History</h3><div id="taskHistory"></div></div>`);
-  $('#deleteTask').onclick=()=>deleteTask(id,task.title);
-  onSubmit('#detailForm',async f=>{const body={...taskBody(f),version:task.version};if(locked){delete body.title;delete body.description;}await api(`/tasks/${id}`,'PATCH',body);state.focusTask=id;closeModal();await refreshBoard();toast('Task saved.');});
+  if(canEditTasks())$('#deleteTask').onclick=()=>deleteTask(id,task.title);
+  onSubmit('#detailForm',async f=>{const body=canEditTasks()?{...taskBody(f),version:task.version}:{columnId:Number(f.columnId),version:task.version};if(locked){delete body.title;delete body.description;}rememberEdit(task,await api(`/tasks/${id}`,'PATCH',body));state.focusTask=id;closeModal();await refreshBoard();toast('Task saved.');});
   onSubmit('#checklistForm',async(f,form)=>{await api(`/tasks/${id}/checklist`,'POST',f);form.reset();await loadTaskActivity(id);});
   onSubmit('#commentForm',async(f,form)=>{await api(`/tasks/${id}/comments`,'POST',f);form.reset();await loadTaskActivity(id);});
   onSubmit('#taskFileForm',async(f,form)=>{await api(`/tasks/${id}/attachments`,'POST',new FormData(form));form.reset();await loadTaskActivity(id);toast('File uploaded.');});
@@ -344,6 +372,39 @@ function releaseTaskLocks(){
   state.locks=[];state.taskId=null;
 }
 
+// ---- Undo and redo
+// Steps cover this person's own task changes since the page was opened. The server checks their rights again each time.
+const undoSteps=[],redoSteps=[],EDIT_FIELDS=['title','description','priority','assigneeIds','dueDate','columnId','recurrenceType','recurrenceInterval','recurrenceEndDate','reminderEnabled'];
+let undoing=false;
+const fieldsOf=t=>Object.fromEntries(EDIT_FIELDS.map(k=>[k,k==='assigneeIds'?[...t[k]].sort((a,b)=>a-b):t[k]??'']));
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function remember(step){undoSteps.push(step);if(undoSteps.length>50)undoSteps.shift();redoSteps.length=0;showUndo();}
+function rememberEdit(was,now){
+  const before=fieldsOf(was),after=fieldsOf(now);for(const k of EDIT_FIELDS)if(same(before[k],after[k])){delete before[k];delete after[k];}
+  if(Object.keys(after).length)remember({kind:'edit',id:now.id,title:now.title,before,after});
+}
+function showUndo(){$('#undoButton').disabled=!undoSteps.length;$('#redoButton').disabled=!redoSteps.length;}
+const STEP_NAMES={create:'creating',delete:'deleting',move:'moving',edit:'editing'};
+/** Takes a task from one recorded state to the other, unless somebody has changed the same thing since. */
+async function replay({kind,id},from,to,back){
+  if(kind==='create'||kind==='delete')return (kind==='create')===back?api(`/tasks/${id}`,'DELETE'):api(`/tasks/${id}/restore`,'POST',{});
+  const task=await api(`/tasks/${id}`),now=kind==='move'?{columnId:task.columnId}:fieldsOf(task);
+  if(Object.keys(now).some(k=>k in from&&!same(now[k],from[k])))throw new Error('This task has been changed since, so it was left as it is.');
+  return kind==='move'?api(`/tasks/${id}/move`,'POST',to):api(`/tasks/${id}`,'PATCH',{...to,version:task.version});
+}
+async function travel(steps,other,back){
+  if(undoing)return;const step=steps.pop();if(!step)return toast(back?'Nothing to undo.':'Nothing to redo.','error');
+  undoing=true;
+  try{
+    const [from,to]=back?[step.after,step.before]:[step.before,step.after];
+    await replay(step,from,to,back);other.push(step);state.focusTask=step.id;
+    toast(`${back?'Undid':'Redid'} ${STEP_NAMES[step.kind]} “${step.title}”.`);
+  }catch(e){if(e instanceof TypeError)steps.push(step);toast(e.message,'error');}
+  finally{undoing=false;showUndo();}
+  await VIEWS[state.view]();
+}
+const undo=()=>travel(undoSteps,redoSteps,true),redo=()=>travel(redoSteps,undoSteps,false);
+
 // ---- Calendar
 async function loadCalendar(){return attempt(async()=>{
   const month=state.calendarMonth,start=new Date(month);start.setDate(1-month.getDay());
@@ -358,14 +419,15 @@ function moveCalendar(months){state.calendarMonth=months===0?startOfMonth():star
 // ---- Activity
 function updateLogDownloads(){const board=$('#historyBoard').value;['task','column'].forEach(by=>{$(`#download-${by}-logs`).href=`/api/history/export?by=${by}${board?'&boardId='+board:''}`;});}
 $('#historyBoard').onchange=()=>loadHistory();
-const historyIcon=action=>icon({TASK_CREATED:'plus',TASK_UPDATED:'edit',TASK_MOVED:'move',TASK_REORDERED:'move',TASK_DELETED:'trash',BOARD_DELETED:'trash',COLUMN_DELETED:'trash',COMMENT_ADDED:'comment',RECURRING_TASK_CREATED:'repeat',ATTACHMENT_ADDED:'download'}[action]||(action.startsWith('CHECKLIST')?'check':'board'));
+const historyIcon=action=>icon({TASK_CREATED:'plus',TASK_UPDATED:'edit',TASK_MOVED:'move',TASK_REORDERED:'move',TASK_DELETED:'trash',TASK_RESTORED:'undo',BOARD_DELETED:'trash',COLUMN_DELETED:'trash',COMMENT_ADDED:'comment',RECURRING_TASK_CREATED:'repeat',ATTACHMENT_ADDED:'download'}[action]||(action.startsWith('CHECKLIST')?'check':'board'));
 const historyItem=(e,extra='')=>`<article class="history-item" ${extra?'data-row tabindex="0"':''}>${historyIcon(e.action)}<div class="history-copy"><b>${escapeHtml(e.actorName)}</b> ${escapeHtml(e.description)}${renderChanges(e.changes)}<div><small>${new Date(e.createdAt).toLocaleString()}</small></div></div>${extra}</article>`;
 async function loadHistory(){return attempt(async()=>{
   const picker=$('#historyBoard'),chosen=picker.value;picker.innerHTML='<option value="">All boards</option>'+state.boards.map(b=>option(b.id,b.name,String(b.id)===chosen)).join('');updateLogDownloads();
   const board=picker.value,items=await api('/history'+(board?'?boardId='+board:''));
   if(picker.value!==board)return; // Another board was chosen while this one loaded.
   $('#historyTimeline').innerHTML=items.map(e=>historyItem(e,e.taskId?`<button class="text-link" data-primary data-task-history="${e.taskId}">Task history</button>`:'')).join('')||empty(board?'No activity on this board yet.':'No activity yet. Changes to tasks and comments will appear here.');
-  $$('[data-task-history]').forEach(b=>b.onclick=()=>attempt(async()=>{const l=await api(`/tasks/${b.dataset.taskHistory}/history`);showModal(l.title||'Deleted task',renderLifecycle(l));}));
+  $$('[data-task-history]').forEach(b=>b.onclick=()=>attempt(async()=>{const l=await api(`/tasks/${b.dataset.taskHistory}/history`);showModal(l.title||'Deleted task',renderLifecycle(l));
+    if(l.deleted&&canEditTasks()){$('#modal .modal-footer').insertAdjacentHTML('afterbegin','<button type="button" class="btn btn-primary" id="restoreTask">Restore task</button>');$('#restoreTask').onclick=()=>attempt(async()=>{const t=await api(`/tasks/${l.taskId}/restore`,'POST',{});closeModal();toast('Task restored.');await openTaskAnywhere(t.id,t.boardId);});}}));
 });}
 function formatDuration(seconds){const m=Math.floor(seconds/60),h=Math.floor(m/60),d=Math.floor(h/24);if(d)return d+'d'+(h%24?` ${h%24}h`:'');if(h)return h+'h'+(m%60?` ${m%60}m`:'');return m?m+'m':'under 1m';}
 function renderChanges(changes){return (changes||[]).length?`<ul class="change-list">${changes.map(c=>`<li><b>${escapeHtml(c.field)}:</b> ${c.oldValue?`<del>${escapeHtml(c.oldValue)}</del> to `:''}${c.newValue?`<ins>${escapeHtml(c.newValue)}</ins>`:'nothing'}</li>`).join('')}</ul>`:'';}
@@ -394,13 +456,41 @@ async function loadAnalytics(){return attempt(async()=>{const d=await api('/anal
 function renderBars(selector,rows){const max=Math.max(1,...rows.map(r=>r[1]));$(selector).innerHTML=rows.map(([k,v])=>`<div class="bar-row"><span class="bar-label" title="${escapeHtml(k)}">${escapeHtml(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${v/max*100}%"></div></div><span class="bar-value">${v}</span></div>`).join('')||empty('No tasks yet.');}
 async function loadMembers(){return attempt(async()=>{
   state.members=await api('/members');$('#memberCount').textContent=state.members.length+(state.members.length===1?' person':' people');
-  $('#memberRows').innerHTML=state.members.map(m=>`<tr data-row tabindex="0"><td><div class="person-cell">${avatar(m.name,m.avatarColor)}<span><b>${escapeHtml(m.name)}</b><small>${escapeHtml([m.jobTitle,m.email].filter(Boolean).join(', '))}</small></span></div></td><td><span class="chip">${escapeHtml(roleName(m.role))}</span></td><td>${new Date(m.joinedAt).toLocaleDateString()}</td><td>${m.role==='OWNER'||!isAdmin()?'':`<button class="text-link" data-primary data-member-role="${m.id}">Change role</button> <button class="text-link danger" data-danger data-remove-member="${m.id}">Remove</button>`}</td></tr>`).join('');
+  $('#memberRows').innerHTML=state.members.map(m=>`<tr data-row tabindex="0"><td><div class="person-cell">${memberAvatar(m)}<span><b>${escapeHtml(m.name)}</b><small>${escapeHtml([m.jobTitle,m.email].filter(Boolean).join(', '))}</small></span></div></td><td><span class="chip">${escapeHtml(roleName(m.role))}</span>${m.manageGroups?' <span class="chip good">Can change groups</span>':''}</td><td>${escapeHtml(m.department)||(m.role==='MEMBER'?'No department':'–')}</td><td>${new Date(m.joinedAt).toLocaleDateString()}</td><td>${m.canManage?`<button class="text-link" data-primary data-edit-member="${m.id}">Edit</button>${m.id===state.me.id?'':` <button class="text-link danger" data-danger data-remove-member="${m.id}">Remove</button>`}`:''}</td></tr>`).join('');
   const member=id=>state.members.find(m=>m.id===Number(id));
-  $$('[data-member-role]').forEach(b=>b.onclick=()=>{const m=member(b.dataset.memberRole);formModal(`Change role for ${m.name}`,`<label>Role<select name="role" autofocus>${roleOptions(m.role)}</select></label>`,'Save role',async f=>{await api(`/members/${m.id}`,'PATCH',f);toast('Role updated.');return loadMembers;});});
-  $$('[data-remove-member]').forEach(b=>b.onclick=async()=>{const m=member(b.dataset.removeMember);if(await confirmAction(`Remove ${m.name} from this workspace?`,'Remove'))attempt(async()=>{await api(`/members/${m.id}`,'DELETE');await loadMembers();toast('Person removed.');});});
+  $$('[data-edit-member]').forEach(b=>b.onclick=()=>{const m=member(b.dataset.editMember);
+    formModal(`Edit ${m.name}`,`<div class="form-two"><label>Full name<input name="name" value="${escapeHtml(m.name)}" required minlength="2" maxlength="120" autofocus></label><label>Job title<input name="jobTitle" value="${escapeHtml(m.jobTitle)}" maxlength="120"></label></div><div class="form-two"><label>Phone<input name="phone" type="tel" value="${escapeHtml(m.phone)}" maxlength="40"></label><label>Location<input name="location" value="${escapeHtml(m.location)}" maxlength="120"></label></div>${placeFields(m)}`,'Save person',async f=>{await api(`/members/${m.id}`,'PATCH',personBody(f));toast('Person saved.');if(m.id===state.me.id)return()=>location.reload();return loadMembers;});bindPlaceFields();});
+  $$('[data-remove-member]').forEach(b=>b.onclick=async()=>{const m=member(b.dataset.removeMember);if(await confirmAction(`Remove ${m.name} from this workspace? Their tasks go to ${m.managerId&&m.managerId!==state.me.id?'their manager':'you'}, unless others share them.`,'Remove'))attempt(async()=>{await api(`/members/${m.id}`,'DELETE');await loadMembers();toast('Person removed.');});});
 });}
 const roleOptions=chosen=>['MEMBER','MANAGER','ADMIN'].map(r=>option(r,roleName(r),r===chosen)).join('');
-function openMemberForm(){formModal('Add a person',`<div class="form-two"><label>Full name<input name="name" required minlength="2" autofocus></label><label>Role<select name="role">${roleOptions('MEMBER')}</select></label></div><label>Email address<input name="email" type="email" required></label><label>First password<input name="password" type="password" minlength="10" required autocomplete="new-password"><small>At least 10 characters. Share it with them privately; they can change it from their profile.</small></label>`,'Add person',async f=>{await api('/members','POST',f);toast('Person added.');return()=>showView('team');});}
+/** Role and department are for tech admins; managers only decide about groups, in their own department. */
+function placeFields(m){
+  const managers=state.members.filter(x=>x.role==='MANAGER'&&x.id!==m.id),chosen=m.id?m.managerId:managers.length===1?managers[0].id:null;
+  return `${isAdmin()?`<div class="form-two"><label>Role<select name="role">${roleOptions(m.role)}</select></label><label data-for="MEMBER">Department<select name="managerId">${option('','No department',!chosen)}${managers.map(x=>option(x.id,x.department===x.name+'’s team'?x.department:`${x.department} (${x.name})`,x.id===chosen)).join('')}</select></label><label data-for="MANAGER">Department name<input name="department" value="${escapeHtml(m.departmentName||'')}" maxlength="80" placeholder="e.g. Sales"></label></div>`:''}
+    <label class="check" data-for="MEMBER"><input type="checkbox" name="manageGroups" ${m.manageGroups?'checked':''}> <span>Can add, change, move and delete groups on boards</span></label>`;
+}
+function bindPlaceFields(){
+  const role=$('#modalForm').elements.role;if(!role)return;
+  const show=()=>$$('#modalForm [data-for]').forEach(l=>{const on=l.dataset.for===role.value;l.classList.toggle('hidden',!on);l.querySelector('input,select').disabled=!on;});
+  role.onchange=show;show();
+}
+const personBody=f=>({...f,manageGroups:f.manageGroups==='on'});
+function openMemberForm(){formModal('Add a person',`<label>Full name<input name="name" required minlength="2" maxlength="120" autofocus></label><label>Email address<input name="email" type="email" required></label><label>First password<input name="password" type="password" minlength="10" required autocomplete="new-password"><small>At least 10 characters. Share it with them privately; they can change it from their profile.</small></label>${isAdmin()?'':'<p class="fine-print">They join your department as an employee.</p>'}${placeFields({role:'MEMBER'})}`,'Add person',async f=>{await api('/members','POST',personBody(f));toast('Person added.');return()=>showView('team');});bindPlaceFields();}
+
+// ---- Company profile
+async function loadCompany(){return attempt(async()=>{
+  const company=await api('/company'),form=$('#companyForm');
+  for(const key of ['name','address','phone','email','website','gstin'])form.elements[key].value=company[key];
+  $('#companyHeading').textContent=company.name;$('#companyCodeText').textContent='Company code: '+company.code;
+  $('#logoPreview').classList.toggle('hidden',!company.logo);if(company.logo)$('#logoPreview').src=company.logo;
+  $('#setLogo').textContent=company.logo?'Change logo':'Add logo';$('#removeLogo').classList.toggle('hidden',!company.logo);
+});}
+async function companyChanged(text){state.me=await api('/me');showIdentity();await loadCompany();toast(text);}
+if($('#companyForm')){
+  onSubmit('#companyForm',async f=>{await api('/company','PUT',f);await companyChanged('Company profile saved.');});
+  $('#setLogo').onclick=()=>choosePicture('/company/logo',()=>companyChanged('Logo saved.'));
+  $('#removeLogo').onclick=()=>attempt(async()=>{await api('/company/logo','DELETE');await companyChanged('Logo removed.');});
+}
 
 // ---- Billing, support
 const money=paise=>'₹'+(paise/100).toFixed(2);
@@ -409,7 +499,7 @@ const price=p=>'₹'+(p.pricePaise/100).toLocaleString('en-IN',{minimumFractionD
 const validDate=d=>{const x=new Date(d);return `${String(x.getDate()).padStart(2,'0')} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[x.getMonth()]} ${x.getFullYear()}`;};
 const upTo=(limit,one,many)=>limit==null?`Unlimited ${many}`:`Up to ${limit} ${limit===1?one:many}`;
 const used=(n,limit,one,many)=>limit==null?`${n} ${n===1?one:many}`:`${n} of ${limit} ${limit===1?one:many}`;
-const setupRoles=p=>p.managersSetUpBoards&&p.employeesSetUpBoards?'Everyone':['Tech admins',p.managersSetUpBoards&&'managers',p.employeesSetUpBoards&&'employees'].filter(Boolean).join(' and ');
+const setupRoles=p=>['Tech admins',p.managersSetUpBoards&&'managers',p.employeesSetUpBoards&&'chosen employees'].filter(Boolean).join(', ');
 async function loadBilling(){return attempt(async()=>{
   const [b,payments]=await Promise.all([api('/billing'),api('/billing/payments')]);const trial=b.status==='TRIAL';
   $('#billingStatus').textContent=b.hasAccess?(trial?'Trial':'Active'):'Access paused';$('#billingPlan').textContent=trial?'30-day trial':b.limits.name+' plan';
@@ -444,7 +534,7 @@ function openPlanForm(plan){
   formModal(plan?`Edit ${p.name}`:'New plan',`<label>Plan name<input name="name" value="${escapeHtml(p.name)}" required minlength="2" maxlength="60" autofocus></label><label>Description<input name="description" value="${escapeHtml(p.description)}" maxlength="300"></label>
     ${trial?'':`<label>Price per month, in rupees<input name="price" type="number" min="1" max="1000000" step="0.01" value="${p.pricePaise?p.pricePaise/100:''}" required></label>`}
     <div class="form-two"><label>People allowed<input name="maxPeople" type="number" min="1" max="999999" value="${p.maxPeople??''}" placeholder="No limit"></label><label>Boards allowed<input name="maxBoards" type="number" min="1" max="999999" value="${p.maxBoards??''}" placeholder="No limit"></label></div>
-    <fieldset class="check-list"><legend>Who can create, change and delete boards and groups</legend><p class="fine-print">Tech admins always can. Everyone can still work on tasks.</p>${tick('managersSetUpBoards','Managers',p.managersSetUpBoards)}${tick('employeesSetUpBoards','Employees',p.employeesSetUpBoards)}</fieldset>
+    <fieldset class="check-list"><legend>Who can change how boards are set up</legend><p class="fine-print">Tech admins always can. Everyone can still work on tasks.</p>${tick('managersSetUpBoards','Managers can change boards and groups',p.managersSetUpBoards)}${tick('employeesSetUpBoards','Managers can let chosen employees change groups',p.employeesSetUpBoards)}</fieldset>
     ${trial?'':tick('onSale','On sale: companies can choose this plan',p.onSale)}`,plan?'Save plan':'Create plan',async f=>{
       for(const box of ['managersSetUpBoards','employeesSetUpBoards','onSale'])f[box]=box in f;
       await api('/platform/plans'+(plan?'/'+plan.id:''),plan?'PUT':'POST',f);toast(plan?'Plan saved.':'Plan created.');return loadPlatform;});

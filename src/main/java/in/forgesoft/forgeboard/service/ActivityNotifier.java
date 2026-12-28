@@ -35,6 +35,7 @@ public class ActivityNotifier {
     private final TaskCommentRepository comments;
     private final NotificationRepository notifications;
     private final EmailService email;
+    private final TaskAccess access;
     private final String supportEmail;
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(1000),
             job -> new Thread(job, "activity-notifier"),
@@ -42,9 +43,10 @@ public class ActivityNotifier {
 
     public ActivityNotifier(AppUserRepository users, WorkspaceMemberRepository members, WorkspaceRepository workspaces,
                             BoardRepository boards, ColumnRepository columns, TaskCommentRepository comments,
-                            NotificationRepository notifications, EmailService email,
+                            NotificationRepository notifications, EmailService email, TaskAccess access,
                             @Value("${app.support-email:support@forgesoft.in}") String supportEmail) {
         this.users = users;
+        this.access = access;
         this.members = members;
         this.workspaces = workspaces;
         this.boards = boards;
@@ -68,19 +70,23 @@ public class ActivityNotifier {
     // ---- Tasks
 
     public void taskAssigned(Task task, AppUser actor) {
-        later(() -> assignee(task).filter(not(actor)).ifPresent(to -> tell(to, EmailCategory.ASSIGNED, "TASK_ASSIGNED", task,
-                "Assigned to you", actor.getName() + " assigned you a task",
-                "Hi " + firstName(to) + ", this one is yours now.", List.of(), null)));
+        assigned(task, actor, Set.of());
     }
 
-    /** Covers edits, moves and new files. A new assignee gets the "assigned to you" message instead. */
-    public void taskChanged(Task task, AppUser actor, List<TaskChange> changes) {
+    private void assigned(Task task, AppUser actor, Set<Long> already) {
+        later(() -> assignees(task).stream().filter(not(actor)).filter(to -> !already.contains(to.getId()))
+                .forEach(to -> tell(to, EmailCategory.ASSIGNED, "TASK_ASSIGNED", task,
+                        "Assigned to you", actor.getName() + " assigned you a task",
+                        "Hi " + firstName(to) + ", this one is yours now.", List.of(), null)));
+    }
+
+    /** Covers edits, moves and new files. New assignees, those not in "before", get the "assigned to you" message instead. */
+    public void taskChanged(Task task, AppUser actor, List<TaskChange> changes, Set<Long> before) {
         if (changes.isEmpty()) return;
-        boolean reassigned = changes.stream().anyMatch(c -> "Assignee".equals(c.getField()));
-        if (reassigned) taskAssigned(task, actor);
+        assigned(task, actor, before);
         later(() -> {
             Set<AppUser> people = followers(task, actor);
-            if (reassigned) assignee(task).ifPresent(a -> people.removeIf(p -> p.getId().equals(a.getId())));
+            people.removeIf(p -> task.getAssigneeIds().contains(p.getId()) && !before.contains(p.getId()));
             boolean finished = isDone(task) && changes.stream().anyMatch(c -> "Group".equals(c.getField()));
             for (AppUser to : people) {
                 tell(to, EmailCategory.UPDATES, finished ? "TASK_COMPLETED" : "TASK_UPDATED", task,
@@ -104,7 +110,7 @@ public class ActivityNotifier {
         later(() -> {
             Set<AppUser> people = followers(task, actor);
             for (TaskComment earlier : comments.findByTaskIdOrderByCreatedAtAsc(task.getId())) {
-                member(earlier.getUserId(), task).filter(not(actor)).ifPresent(people::add);
+                member(earlier.getUserId(), task).filter(not(actor)).filter(p -> sees(p, task)).ifPresent(people::add);
             }
             for (AppUser to : people) {
                 tell(to, EmailCategory.COMMENTS, "COMMENT_ADDED", task, "New comment", actor.getName() + " commented on a task",
@@ -115,7 +121,8 @@ public class ActivityNotifier {
 
     /** Sent once per task and person, by the hourly reminder check. */
     public void dueTomorrow(Task task) {
-        assignee(task).or(() -> member(task.getCreatedBy(), task)).ifPresent(to -> {
+        List<AppUser> people = task.isGeneral() ? member(task.getCreatedBy(), task).stream().toList() : assignees(task);
+        people.forEach(to -> {
             if (notifications.existsByTaskIdAndUserIdAndType(task.getId(), to.getId(), "TASK_DUE_TOMORROW")) return;
             tell(to, EmailCategory.REMINDERS, "TASK_DUE_TOMORROW", task, "Reminder", "Task due tomorrow",
                     "Hi " + firstName(to) + ", a quick heads-up before the deadline.", List.of(), null);
@@ -208,22 +215,20 @@ public class ActivityNotifier {
 
     // ---- People
 
-    /** The assignee and the creator, except the person who acted. */
+    /** The assignees and the creator, except the person who acted and anyone who can no longer see the task. */
     private Set<AppUser> followers(Task task, AppUser actor) {
         Set<AppUser> people = new TreeSet<>(Comparator.comparing(AppUser::getId));
-        assignee(task).filter(not(actor)).ifPresent(people::add);
-        member(task.getCreatedBy(), task).filter(not(actor)).ifPresent(people::add);
+        assignees(task).stream().filter(not(actor)).forEach(people::add);
+        member(task.getCreatedBy(), task).filter(not(actor)).filter(p -> sees(p, task)).ifPresent(people::add);
         return people;
     }
 
-    /** Tasks store the assignee as a name; it counts only if a workspace member has that name. */
-    private Optional<AppUser> assignee(Task task) {
-        String name = task.getAssignee();
-        if (name == null || name.isBlank() || "Unassigned".equalsIgnoreCase(name)) return Optional.empty();
-        return workspaceOf(task).flatMap(workspace -> members.findByWorkspaceId(workspace).stream()
-                .map(member -> users.findById(member.getUserId()).orElse(null))
-                .filter(user -> user != null && user.isEnabled() && user.getName().equalsIgnoreCase(name))
-                .min(Comparator.comparing(AppUser::getId)));
+    private List<AppUser> assignees(Task task) {
+        return task.getAssigneeIds().stream().map(id -> member(id, task)).flatMap(Optional::stream).toList();
+    }
+
+    private boolean sees(AppUser user, Task task) {
+        return members.findFirstByUserIdOrderById(user.getId()).filter(m -> access.viewer(m).sees(task)).isPresent();
     }
 
     /** Empty for people who have left the workspace, who must not keep hearing about its tasks. */

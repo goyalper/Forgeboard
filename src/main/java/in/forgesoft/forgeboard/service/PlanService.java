@@ -4,6 +4,7 @@ import in.forgesoft.forgeboard.domain.PaymentOrder;
 import in.forgesoft.forgeboard.domain.Plan;
 import in.forgesoft.forgeboard.domain.PlanTerms;
 import in.forgesoft.forgeboard.domain.Workspace;
+import in.forgesoft.forgeboard.domain.WorkspaceMember;
 import in.forgesoft.forgeboard.repo.*;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.http.HttpStatus;
@@ -106,13 +107,29 @@ public class PlanService implements SmartInitializingSingleton {
         return switch (current.currentMembership().getRole()) {
             case "OWNER", "ADMIN" -> true;
             case "MANAGER" -> plan.managersSetUpBoards();
-            default -> plan.employeesSetUpBoards();
+            default -> false;
         };
+    }
+
+    /** Employees need both: a plan that allows it, and the right from their manager. */
+    public boolean canManageGroups() {
+        WorkspaceMember me = current.currentMembership();
+        return "MEMBER".equals(me.getRole()) ? me.managesGroups() && employeesMayManageGroups() : canSetUpBoards();
+    }
+
+    public boolean employeesMayManageGroups() {
+        return of(current.currentWorkspace()).employeesSetUpBoards();
+    }
+
+    public void requireGroupSetup() {
+        if (canManageGroups()) return;
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "MEMBER".equals(current.currentMembership().getRole())
+                ? "Your manager decides who can change groups." : "On your company's plan, your role can't change groups. Ask your tech admin.");
     }
 
     public void requireBoardSetup() {
         if (!canSetUpBoards()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "On your company's plan, your role can't change boards or groups. Ask your tech admin.");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "On your company's plan, your role can't change boards. Ask your tech admin.");
         }
     }
 

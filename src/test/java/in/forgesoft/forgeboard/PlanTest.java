@@ -260,7 +260,7 @@ class PlanTest extends ApiTestBase {
         assertEquals(403, call(employee, "PATCH", "/api/columns/" + group, Map.of("name", "Mine")).getStatus());
         assertEquals(403, call(employee, "PUT", "/api/boards/" + board + "/columns/order", Map.of("columnIds", List.of())).getStatus());
         assertEquals(403, call(employee, "DELETE", "/api/columns/" + group, null).getStatus());
-        long task = createTask(employee, board, Map.of("title", "Still my work", "columnId", group));
+        long task = createTask(admin, board, Map.of("title", "Still my work", "columnId", group));
         ok(employee, "POST", "/api/tasks/" + task + "/move", Map.of("columnId", last, "position", 0));
 
         assertTrue(ok(manager, "GET", "/api/me", null).get("canSetUpBoards").asBoolean());

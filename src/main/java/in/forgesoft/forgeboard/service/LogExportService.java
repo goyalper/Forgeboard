@@ -37,12 +37,14 @@ public class LogExportService {
     private final ColumnRepository columns;
     private final TaskHistoryService history;
     private final WorkspaceService workspace;
+    private final TaskAccess access;
     private final ZoneId zone;
 
     public LogExportService(ActivityLogRepository logs, TaskRepository tasks, BoardRepository boards,
-                            ColumnRepository columns, TaskHistoryService history, WorkspaceService workspace,
+                            ColumnRepository columns, TaskHistoryService history, WorkspaceService workspace, TaskAccess access,
                             @Value("${app.time-zone:Asia/Kolkata}") String timeZone) {
         this.logs = logs;
+        this.access = access;
         this.tasks = tasks;
         this.boards = boards;
         this.columns = columns;
@@ -102,8 +104,9 @@ public class LogExportService {
     private List<ActivityLog> events(Long boardId) {
         if (boardId != null) workspace.requireBoard(boardId);
         Long workspaceId = workspace.currentWorkspace().getId();
-        return boardId == null ? logs.findByWorkspaceIdOrderByIdAsc(workspaceId)
+        List<ActivityLog> events = boardId == null ? logs.findByWorkspaceIdOrderByIdAsc(workspaceId)
                 : logs.findByWorkspaceIdAndBoardIdOrderByIdAsc(workspaceId, boardId);
+        return access.readableHistory().map(ids -> events.stream().filter(e -> e.getTaskId() == null || ids.contains(e.getTaskId())).toList()).orElse(events);
     }
 
     private static List<TaskChange> changesOf(ActivityLog event) {

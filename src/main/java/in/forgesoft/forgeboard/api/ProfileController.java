@@ -25,9 +25,7 @@ public class ProfileController {
 
     private final WorkspaceService current;
     private final AppUserRepository users;
-    private final WorkspaceMemberRepository members;
-    private final BoardRepository boards;
-    private final TaskRepository tasks;
+    private final TaskAccess access;
     private final PasswordEncoder encoder;
     private final TwoFactorService twoFactor;
     private final SignInService signIn;
@@ -35,15 +33,12 @@ public class ProfileController {
     private final PlanService plans;
     private final boolean googleAvailable;
 
-    public ProfileController(WorkspaceService current, AppUserRepository users, WorkspaceMemberRepository members,
-                             BoardRepository boards, TaskRepository tasks, PasswordEncoder encoder,
+    public ProfileController(WorkspaceService current, AppUserRepository users, TaskAccess access, PasswordEncoder encoder,
                              TwoFactorService twoFactor, SignInService signIn, ActivityNotifier notifier, PlanService plans,
                              ObjectProvider<ClientRegistrationRepository> googleClient) {
         this.current = current;
         this.users = users;
-        this.members = members;
-        this.boards = boards;
-        this.tasks = tasks;
+        this.access = access;
         this.encoder = encoder;
         this.twoFactor = twoFactor;
         this.signIn = signIn;
@@ -62,9 +57,11 @@ public class ProfileController {
         me.put("email", u.getEmail());
         me.put("role", current.currentMembership().getRole());
         me.put("canSetUpBoards", plans.canSetUpBoards());
+        me.put("canManageGroups", plans.canManageGroups());
         me.put("platformRole", u.getPlatformRole());
         me.put("avatarColor", u.getAvatarColor());
-        me.put("workspace", Map.of("id", w.getId(), "name", w.getName()));
+        me.put("photo", u.getPhotoUrl());
+        me.put("workspace", Map.of("id", w.getId(), "name", w.getName(), "logo", w.getLogoUrl()));
         me.put("jobTitle", blankIfNull(u.getJobTitle()));
         me.put("phone", blankIfNull(u.getPhone()));
         me.put("location", blankIfNull(u.getLocation()));
@@ -87,8 +84,8 @@ public class ProfileController {
         if (body.get("name") != null) {
             String name = text(body, "name", 120);
             if (name.length() < 2) throw bad("Enter your name.");
-            renameAssignments(u, name);
             u.setName(name);
+            access.renamed(u.getId());
         }
         if (body.get("avatarColor") != null) {
             String color = text(body, "avatarColor", 7);
@@ -106,22 +103,6 @@ public class ProfileController {
         }
         users.save(u);
         return me();
-    }
-
-    /** Tasks store their assignee by name, so a new name has to follow or the tasks stop being theirs. */
-    private void renameAssignments(AppUser user, String name) {
-        String old = user.getName();
-        if (old.equals(name)) return;
-        Long workspace = current.currentWorkspace().getId();
-        boolean shared = members.findByWorkspaceId(workspace).stream()
-                .filter(m -> !m.getUserId().equals(user.getId()))
-                .anyMatch(m -> users.findById(m.getUserId()).filter(other -> other.getName().equalsIgnoreCase(old)).isPresent());
-        if (shared) return;
-        List<Long> ids = boards.findByWorkspaceIdAndArchivedFalseOrderById(workspace).stream().map(Board::getId).toList();
-        if (ids.isEmpty()) return;
-        for (Task task : tasks.findByBoardIdInOrderById(ids)) {
-            if (old.equalsIgnoreCase(task.getAssignee())) task.setAssignee(name);
-        }
     }
 
     /** Every other session ends, because it was opened with the old password. */

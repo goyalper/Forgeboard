@@ -9,15 +9,17 @@ const click=selector=>()=>$(selector)?.click();
 const boardItem=()=>document.activeElement?.closest?.('#view-board [data-task]');
 const COMMANDS=[
   ['palette','mod+k','Search or run a command','Anywhere','app',openPalette],
-  ['task.new','n','New task','Anywhere','app',newTask],
+  ['task.new','n','New task','Anywhere','app',newTask,canEditTasks],
+  ['undo','mod+z','Undo your last task change','Anywhere','app',undo],
+  ['redo','mod+y','Redo','Anywhere','app',redo],
   ['board.new','shift+b','New board','Anywhere','app',openBoardForm,canSetUpBoards],
-  ['member.new','shift+p','Add a person','Anywhere','app',openMemberForm,isAdmin],
+  ['member.new','shift+p','Add a person','Anywhere','app',openMemberForm,canEditTasks],
   ['ticket.new','shift+u','New support request','Anywhere','app',openTicketForm],
   ['notifications','i','Notifications','Anywhere','app',openNotifications],
   ['theme','d','Switch light or dark','Anywhere','app',toggleTheme],
   ['help','?','Keyboard shortcuts','Anywhere','app',showShortcutHelp],
   ['logout','shift+q','Sign out','Anywhere','app',()=>$('#logoutForm').requestSubmit()],
-  ...[['overview','o','Overview'],['board','b','Boards'],['calendar','c','Calendar'],['history','h','Activity'],['analytics','a','Analytics'],['team','p','People'],['billing','l','Plans and billing'],['support','u','Help and support'],['profile','m','Your profile']].map(([v,k,l])=>['go.'+v,k,l,'Go to','app',()=>showView(v),()=>v!=='billing'||isAdmin()]),
+  ...[['overview','o','Overview'],['board','b','Boards'],['calendar','c','Calendar'],['history','h','Activity'],['analytics','a','Analytics'],['team','p','People'],['company','k','Company profile'],['billing','l','Plans and billing'],['support','u','Help and support'],['profile','m','Your profile']].map(([v,k,l])=>['go.'+v,k,l,'Go to','app',()=>showView(v),()=>!['billing','company'].includes(v)||isAdmin()]),
   ['go.platform','w','Platform console','Go to','app',()=>showView('platform'),()=>!!$('#view-platform')],
   ['plan.new','1','New plan','Platform console','platform',()=>openPlanForm(),()=>!!$('#view-platform')],
   ['task.open','enter','Open the selected task','Board','board',()=>onTask(t=>openTask(t.id))],
@@ -25,7 +27,7 @@ const COMMANDS=[
   ['task.down','shift+arrowdown','Move task down','Board','board',()=>nudgeTask(0,1)],
   ['task.left','shift+arrowleft','Move task to the previous group','Board','board',()=>nudgeTask(-1,0)],
   ['task.right','shift+arrowright','Move task to the next group','Board','board',()=>nudgeTask(1,0)],
-  ['task.delete','delete','Delete the selected task','Board','board',()=>onTask(t=>deleteTask(t.id,t.title))],
+  ['task.delete','delete','Delete the selected task','Board','board',()=>onTask(t=>deleteTask(t.id,t.title)),canEditTasks],
   ['board.filter','f','Filter tasks','Board','board',()=>$('#boardSearch').focus()],
   ['board.layout','v','Switch board or list','Board','board',()=>setBoardView(state.boardView==='list'?'kanban':'list')],
   ['board.prev','[','Previous board','Board','board',()=>stepBoard(-1)],
@@ -33,10 +35,10 @@ const COMMANDS=[
   ['board.several','s','Show several boards together','Board','board',chooseBoards],
   ['board.edit','e','Edit board','Board','board',editBoard,canSetUpBoards],
   ['board.delete','shift+delete','Delete board','Board','board',deleteBoard,canSetUpBoards],
-  ['group.new','shift+g','Add group','Board','board',openGroupForm,canSetUpBoards],
-  ['group.edit','g','Edit or delete the selected group','Board','board',()=>onGroup(openColumnMenu),canSetUpBoards],
-  ['group.left','{','Move group left','Board','board',()=>onGroup(id=>shiftGroup(id,-1)),canSetUpBoards],
-  ['group.right','}','Move group right','Board','board',()=>onGroup(id=>shiftGroup(id,1)),canSetUpBoards],
+  ['group.new','shift+g','Add group','Board','board',openGroupForm,canManageGroups],
+  ['group.edit','g','Edit or delete the selected group','Board','board',()=>onGroup(openColumnMenu),canManageGroups],
+  ['group.left','{','Move group left','Board','board',()=>onGroup(id=>shiftGroup(id,-1)),canManageGroups],
+  ['group.right','}','Move group right','Board','board',()=>onGroup(id=>shiftGroup(id,1)),canManageGroups],
   ['calendar.prev','arrowleft','Previous month','Calendar','calendar',()=>moveCalendar(-1)],
   ['calendar.next','arrowright','Next month','Calendar','calendar',()=>moveCalendar(1)],
   ['calendar.today','t','This month','Calendar','calendar',()=>moveCalendar(0)],
@@ -73,11 +75,13 @@ function pressed(e){
 
 document.addEventListener('keydown',e=>{
   if(e.isComposing||$('#confirm').open||$('#palette').open)return;
-  const dialog=$('#modal').open,keys=pressed(e);
+  const dialog=$('#modal').open,keys=pressed(e)==='mod+shift+z'?'mod+y':pressed(e);
   const field=e.target.closest('input:not([type=checkbox],[type=radio],[type=file]),textarea,select,[contenteditable]');
   if(keys==='escape'&&field&&!dialog){field.blur();return;}
   // On a Mac, Option types characters, so it stays free while writing.
   if(field&&!(e.ctrlKey||e.metaKey)&&(!e.altKey||isMac))return;
+  // While writing, undo and redo belong to the text.
+  if(field&&['mod+z','mod+y'].includes(keys))return;
   const run=COMMANDS.find(c=>c.keys===keys&&c.when()&&(c.scope==='form'||(dialog?c.scope==='dialog':c.scope==='app'||c.scope===state.view)));
   // Enter keeps its normal meaning on buttons and links.
   if(run&&!(run.id==='task.open'&&!boardItem())){e.preventDefault();if(!e.repeat||keys.includes('arrow'))run.run();return;}
@@ -135,7 +139,7 @@ decorateShortcuts(document);
 function showShortcutHelp(){
   const line=(keys,label)=>`<div><span>${label}</span><kbd>${escapeHtml(keys)}</kbd></div>`;
   const groups=[...new Set(COMMANDS.map(c=>c.group))].map(g=>{
-    const rows=COMMANDS.filter(c=>c.group===g&&!['go.platform','go.billing','plan.new'].includes(c.id)||c.group===g&&c.when()).map(c=>line(keyLabel(c.keys),c.label));
+    const rows=COMMANDS.filter(c=>c.group===g&&!['go.platform','go.billing','go.company','plan.new'].includes(c.id)||c.group===g&&c.when()).map(c=>line(keyLabel(c.keys),c.label));
     if(g==='Board')rows.unshift(line('← ↑ ↓ →','Select a task'));
     if(g==='Forms and dialogs')rows.push(line('Esc','Close, or leave a field'));
     return `<section><h3>${g}</h3>${rows.join('')}</section>`;});

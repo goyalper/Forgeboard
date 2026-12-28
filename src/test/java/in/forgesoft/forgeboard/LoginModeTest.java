@@ -149,6 +149,8 @@ class LoginModeTest extends ApiTestBase {
         var admin = signIn(register(), PASSWORD);
         var manager = signIn(add(admin, "Mina Manager", "MANAGER"), PASSWORD);
         var employee = signIn(add(admin, "Evan Employee", "MEMBER"), PASSWORD);
+        JsonNode people = ok(admin, "GET", "/api/members", null);
+        ok(admin, "PATCH", "/api/members/" + people.get(2).get("id"), Map.of("managerId", people.get(1).get("id")));
         long board = firstBoard(admin), todo = column(admin, board, 0), done = column(admin, board, 3);
         String late = LocalDate.now().minusDays(2).toString();
         createTask(admin, board, Map.of("title", "No date", "columnId", todo, "assignee", "Evan Employee"));

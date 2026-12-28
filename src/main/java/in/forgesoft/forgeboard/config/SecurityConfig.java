@@ -14,7 +14,7 @@ public class SecurityConfig {
   return http.addFilterBefore(new RevokedSessionFilter(users),AnonymousAuthenticationFilter.class)
    // API callers need a real 401; redirecting them would return the login page as a 200.
    .exceptionHandling(e->e.authenticationEntryPoint((req,res,ex)->{if(req.getRequestURI().startsWith(req.getContextPath()+"/api/")){res.setStatus(401);res.setContentType("application/json");res.getWriter().write("{\"error\":\"Please sign in again.\"}");}else loginPage.commence(req,res,ex);}))
-   .authorizeHttpRequests(a->a.requestMatchers("/css/**","/js/**","/images/**","/login","/login/verify","/register","/api/health").permitAll().anyRequest().authenticated())
+   .authorizeHttpRequests(a->a.requestMatchers("/css/**","/js/**","/images/**","/login","/login/verify","/register","/api/health","/logo/*").permitAll().anyRequest().authenticated())
    .csrf(c->c.csrfTokenRepository(csrf).csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()).ignoringRequestMatchers("/ws", "/ws/**"))
    .formLogin(f->f.loginPage("/login").successHandler(google::onPasswordSuccess).failureHandler(google::onPasswordFailure).permitAll())
    .logout(l->l.logoutSuccessUrl("/login?logout").invalidateHttpSession(true).deleteCookies("JSESSIONID","XSRF-TOKEN")).build();

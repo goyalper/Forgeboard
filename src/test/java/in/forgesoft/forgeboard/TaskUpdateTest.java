@@ -11,7 +11,7 @@ class TaskUpdateTest extends ApiTestBase {
     @Test
     void nullTextFieldsLeaveTheTaskUnchanged() throws Exception {
         var session = signIn(register(), PASSWORD);
-        long task = createTask(session, firstBoard(session), Map.of("title", "Real title", "description", "Real description", "assignee", "Sam"));
+        long task = createTask(session, firstBoard(session), Map.of("title", "Real title", "description", "Real description", "assignee", "Test User"));
 
         Map<String, Object> body = new HashMap<>();
         for (String field : new String[]{"title", "description", "assignee", "labels"}) body.put(field, null);
@@ -21,7 +21,7 @@ class TaskUpdateTest extends ApiTestBase {
         var saved = ok(session, "GET", "/api/tasks/" + task, null);
         assertEquals("Real title", saved.get("title").asText());
         assertEquals("Real description", saved.get("description").asText());
-        assertEquals("Sam", saved.get("assignee").asText());
+        assertEquals("Test User", saved.get("assignee").asText());
         assertEquals("", saved.get("labels").asText());
         assertEquals("HIGH", saved.get("priority").asText());
     }

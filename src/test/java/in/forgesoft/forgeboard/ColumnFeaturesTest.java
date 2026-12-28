@@ -191,10 +191,10 @@ class ColumnFeaturesTest extends ApiTestBase {
     }
 
     @Test
-    void membersCanReorderButNobodyCanWithoutAccess() throws Exception {
+    void chosenEmployeesCanReorderButNobodyCanWithoutAccess() throws Exception {
         var owner = signIn(register(), PASSWORD);
         String email = "member-" + UUID.randomUUID() + "@example.com";
-        ok(owner, "POST", "/api/members", Map.of("name", "Member", "email", email, "password", PASSWORD, "role", "MEMBER"));
+        ok(owner, "POST", "/api/members", Map.of("name", "Member", "email", email, "password", PASSWORD, "role", "MEMBER", "manageGroups", true));
         var member = signIn(email, PASSWORD);
         long board = firstBoard(owner);
         List<Long> reversed = new ArrayList<>(order(owner, board));

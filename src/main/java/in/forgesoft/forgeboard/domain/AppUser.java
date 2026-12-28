@@ -35,6 +35,9 @@ public class AppUser implements UserDetails {
  public boolean hasPassword(){return !NO_PASSWORD.equals(passwordHash);}
  public String getGoogleSubject(){return googleSubject;} public void setGoogleSubject(String v){googleSubject=v;}
  public String getPlatformRole(){return platformRole;} public void setPlatformRole(String v){platformRole=v;}
+ private String photoFile; public String getPhotoFile(){return photoFile;} public void setPhotoFile(String v){photoFile=v;}
+ /** Changes with every new photo, so browsers can keep the old one cached. */
+ public String getPhotoUrl(){return photoFile==null?"":"/api/photos/"+id+"?v="+photoFile.substring(0,8);}
  public String getAvatarColor(){return avatarColor;} public void setAvatarColor(String v){avatarColor=v;}
  public String getJobTitle(){return jobTitle;} public void setJobTitle(String v){jobTitle=v;}
  public String getPhone(){return phone;} public void setPhone(String v){phone=v;}

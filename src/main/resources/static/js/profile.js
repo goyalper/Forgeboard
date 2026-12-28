@@ -5,7 +5,8 @@ const EMAILS=[['ASSIGNED','Tasks assigned to you',''],['COMMENTS','Comments','On
 async function loadProfile(){return attempt(async()=>{
   const me=state.me=await api('/me');showIdentity();
   $('#profileHeading').textContent=me.name;
-  $('#profileSummary').textContent=[me.jobTitle,titleCase(me.role)+' of '+me.workspace.name,'joined '+new Date(me.createdAt).toLocaleDateString(undefined,{month:'long',year:'numeric'})].filter(Boolean).join(', ');
+  $('#profileSummary').textContent=[me.jobTitle,roleName(me.role)+' at '+me.workspace.name,'joined '+new Date(me.createdAt).toLocaleDateString(undefined,{month:'long',year:'numeric'})].filter(Boolean).join(', ');
+  $('#removePhoto').classList.toggle('hidden',!me.photo);$('#setPhoto').textContent=me.photo?'Change photo':'Add photo';
   const form=$('#profileForm');for(const key of ['name','jobTitle','phone','location','bio'])form.elements[key].value=me[key];
   $('#profileEmail').value=me.email;
   const colors=AVATAR_COLORS.includes(me.avatarColor)||!me.avatarColor?AVATAR_COLORS:[me.avatarColor,...AVATAR_COLORS];
@@ -24,6 +25,9 @@ function renderSecurity(me){
     +row('Google',me.googleConnected?'Connected. You can sign in with Google.':me.googleAvailable?`Connect the Google account for ${escapeHtml(me.email)}.`:'Google sign-in isn’t set up on this server yet.',me.googleConnected?(me.hasPassword?button('profile.google','Disconnect'):''):me.googleAvailable?button('profile.google','Connect'):'');
   decorateShortcuts($('#securityRows'));
 }
+async function photoChanged(text){await Promise.all([loadMembers(),loadProfile()]);toast(text);}
+$('#setPhoto').onclick=()=>choosePicture('/me/photo',()=>photoChanged('Photo saved.'));
+$('#removePhoto').onclick=()=>attempt(async()=>{await api('/me/photo','DELETE');await photoChanged('Photo removed.');});
 onSubmit('#profileForm',async f=>{state.me=await api('/me','PATCH',f);await Promise.all([loadMembers(),loadProfile()]);toast('Profile saved.');});
 
 const passwordField=autofocus=>state.me.hasPassword?`<label>Your password<input type="password" name="password" required autocomplete="current-password" ${autofocus?'autofocus':''}></label>`:'';
