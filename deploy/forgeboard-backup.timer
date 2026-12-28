@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up ForgeBoard every night
+
+[Timer]
+# 02:30 in India
+OnCalendar=*-*-* 21:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

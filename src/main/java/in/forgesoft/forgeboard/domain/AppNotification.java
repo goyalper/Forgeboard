@@ -25,5 +25,5 @@ public class AppNotification {
     public String getTitle(){return title;} public void setTitle(String v){title=v;}
     public String getMessage(){return message;} public void setMessage(String v){message=v;}
     public boolean isRead(){return read;} public void setRead(boolean v){read=v;}
-    public Instant getCreatedAt(){return createdAt;}
+    public Instant getCreatedAt(){return createdAt;} public void setCreatedAt(Instant v){createdAt=v;}
 }

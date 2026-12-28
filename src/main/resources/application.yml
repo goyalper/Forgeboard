@@ -30,6 +30,9 @@ spring:
           auth: true
           starttls:
             enable: true
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
 server:
   port: ${PORT:8080}
   error:
@@ -37,15 +40,21 @@ server:
 app:
   time-zone: ${APP_TIME_ZONE:Asia/Kolkata}
   upload-dir: ${UPLOAD_DIR:./data/uploads}
+  # Links in emails use this address, never the address of the incoming request.
+  base-url: ${APP_BASE_URL:http://localhost:${server.port}}
+  mail-from: ${MAIL_FROM:${MAIL_USERNAME:}}
   support-email: ${SUPPORT_EMAIL:support@forgesoft.in}
   demo:
-    enabled: ${DEMO_USER_ENABLED:true}
+    enabled: ${DEMO_USER_ENABLED:false}
     email: ${DEMO_USER_EMAIL:owner@forgesoft.in}
     password: ${DEMO_USER_PASSWORD:Demo@12345}
   platform-owner:
     enabled: ${PLATFORM_OWNER_ENABLED:false}
     email: ${PLATFORM_OWNER_EMAIL:}
     password: ${PLATFORM_OWNER_PASSWORD:}
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
+    client-secret: ${GOOGLE_CLIENT_SECRET:}
   razorpay:
     key-id: ${RAZORPAY_KEY_ID:}
     key-secret: ${RAZORPAY_KEY_SECRET:}

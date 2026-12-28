@@ -6,12 +6,16 @@ ConditionPathExists=/opt/forgeboard/app.jar
 
 [Service]
 User=forgeboard
+Group=forgeboard
 WorkingDirectory=/var/lib/forgeboard
-EnvironmentFile=/etc/forgeboard.env
+EnvironmentFile=-/etc/forgeboard.env
+EnvironmentFile=-/etc/forgeboard/forgeboard.env
 ExecStart=/usr/bin/java -Xms128m -Xmx384m -XX:+UseSerialGC -jar /opt/forgeboard/app.jar
+# Java exits with 143 on a normal stop.
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=10
+UMask=0027
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
