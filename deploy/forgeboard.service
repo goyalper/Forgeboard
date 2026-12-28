@@ -1,0 +1,22 @@
+[Unit]
+Description=ForgeBoard
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/opt/forgeboard/app.jar
+
+[Service]
+User=forgeboard
+WorkingDirectory=/var/lib/forgeboard
+EnvironmentFile=/etc/forgeboard.env
+ExecStart=/usr/bin/java -Xms128m -Xmx384m -XX:+UseSerialGC -jar /opt/forgeboard/app.jar
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/forgeboard
+
+[Install]
+WantedBy=multi-user.target
