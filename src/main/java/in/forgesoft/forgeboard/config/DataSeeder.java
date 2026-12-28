@@ -18,7 +18,7 @@ public class DataSeeder {
                            ColumnRepository columns,
                            TaskRepository tasks,
                            PasswordEncoder encoder,
-                           @Value("${app.demo.enabled:true}") boolean demoEnabled,
+                           @Value("${app.demo.enabled:false}") boolean demoEnabled,
                            @Value("${app.demo.email:owner@forgesoft.in}") String demoEmail,
                            @Value("${app.demo.password:Demo@12345}") String demoPassword,
                            @Value("${app.platform-owner.enabled:false}") boolean platformEnabled,
@@ -50,6 +50,11 @@ public class DataSeeder {
             return users.save(created);
         });
         if (platformOwner && !"PLATFORM_OWNER".equals(user.getPlatformRole())) {
+            // Sign-up does not verify email ownership, so whoever registered this address may not be the owner.
+            if (!encoder.matches(password, user.getPasswordHash())) {
+                throw new IllegalStateException("An account already exists for PLATFORM_OWNER_EMAIL with a different password. "
+                        + "It was not promoted. If it is yours, set PLATFORM_OWNER_PASSWORD to its current password; otherwise use another email.");
+            }
             user.setPlatformRole("PLATFORM_OWNER");
             users.save(user);
         } else if (!platformOwner && "PLATFORM_OWNER".equals(user.getPlatformRole())) {

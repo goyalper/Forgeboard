@@ -61,6 +61,6 @@ jobs:
           install -m 700 -d ~/.ssh
           (umask 077; printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key)
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          # The server runs forgeboard-release for this key and nothing else.
+          # The server runs forgeboard-receive for this key and nothing else.
           ssh -T -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o ServerAliveInterval=15 "deploy@$DEPLOY_HOST" < dist/forgeboard-*.jar

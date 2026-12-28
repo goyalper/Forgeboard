@@ -1,17 +1,101 @@
-# Deploying ForgeBoard to Oracle Cloud
+# Deploy ForgeBoard to Oracle Cloud Always Free
 
-Every push to `main` builds, tests and starts the app on GitHub. If that passes, the jar goes to the VM. The VM backs up PostgreSQL, restarts the app and restores the previous jar if the health check fails. A rollback restores the jar only, not the database.
+One Ubuntu server runs ForgeBoard, PostgreSQL and Caddy (automatic HTTPS). Run the PowerShell commands from the project folder on your PC. Replace `SERVER_IP`, `KEY_PATH` and `board.example.com` with your own values.
 
-## One-time setup
+## 1. Create the server
 
-1. In Oracle Cloud, add ingress rules to the subnet's security list for TCP 80 and 443 from `0.0.0.0/0`.
-2. In DNS, delete the `forgeboard` CNAME and add an **A** record: `forgeboard` -> the VM's public IP.
-3. On your PC, make a deploy key: `ssh-keygen -t ed25519 -f forgeboard_deploy -N "" -C deploy`
-4. Copy the `deploy` folder to the VM and run it there:
-   `sudo bash setup-server.sh forgeboard.forgesoft.in "PASTE forgeboard_deploy.pub HERE"`
-5. In GitHub, add the three secrets and the `DEPLOY_ENABLED` variable that the script prints.
-6. Open Actions > Build and deploy > Run workflow.
+In the Oracle Cloud console, open **Compute > Instances > Create instance**:
 
-Never commit the private key or `/etc/forgeboard.env`.
+- **Image:** Canonical Ubuntu 24.04
+- **Shape:** Ampere `VM.Standard.A1.Flex`, 1 OCPU and 6 GB memory
+- **Network:** a public subnet, with a public IPv4 address
+- **SSH keys:** generate a pair and download the private key
 
-Useful on the VM: `journalctl -u forgeboard -f` and `systemctl status forgeboard`.
+"Out of capacity" means Oracle has no free Arm servers there right now. Try another availability domain, or try later.
+
+Then open the subnet's **security list** and add two ingress rules: source `0.0.0.0/0`, protocol TCP, destination ports `80` and `443`.
+
+## 2. Point your domain at it
+
+Add a DNS **A record** for `board.example.com` with the server's public IP. Check it before continuing, because HTTPS needs it:
+
+```powershell
+nslookup board.example.com
+```
+
+## 3. Prepare the server
+
+```powershell
+scp -i KEY_PATH -r deploy ubuntu@SERVER_IP:
+```
+
+```powershell
+ssh -i KEY_PATH ubuntu@SERVER_IP "sudo bash deploy/setup.sh board.example.com"
+```
+
+This installs everything and generates the database password. It is safe to run again, but it keeps the existing settings file. If the domain changes, also update `APP_BASE_URL` there.
+
+## 4. Add your settings
+
+```powershell
+ssh -t -i KEY_PATH ubuntu@SERVER_IP "sudo nano /etc/forgeboard/forgeboard.env"
+```
+
+Everything here is optional for a first start:
+
+- **Mail:** fill in the `MAIL_` values. Use port 587; Oracle blocks port 25.
+- **Google sign-in:** add `https://board.example.com/login/oauth2/code/google` as an authorized redirect URI in the Google Cloud console.
+- **Platform owner:** set the three `PLATFORM_OWNER_` values.
+
+## 5. Deploy
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\deploy.ps1 -Server SERVER_IP -KeyFile KEY_PATH
+```
+
+Use the same command for every update. It sends your **last commit**, then builds and tests it on the server, so your PC does not need Java 21. If the new version does not start, the previous one is restored. Everyone has to sign in again after a deploy.
+
+Open `https://board.example.com`.
+
+## Deploy automatically from GitHub
+
+GitHub builds and tests every push. A push to `main` also deploys, once you finish this one-time setup:
+
+1. On your PC, make a separate deploy key: `ssh-keygen -t ed25519 -f forgeboard_deploy -C deploy`. Leave the passphrase empty.
+2. Copy the `deploy` folder to the server and run setup with the **public** key:
+   `sudo bash deploy/setup.sh board.example.com "CONTENTS OF forgeboard_deploy.pub"`
+3. In GitHub, open **Settings > Secrets and variables > Actions**. Add the secrets `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS` that setup printed, and `DEPLOY_SSH_KEY` with the contents of the private file `forgeboard_deploy`.
+4. On the **Variables** tab, add `DEPLOY_ENABLED` with the value `true`.
+
+Never commit or share the private key. If a release does not start, the previous one is restored.
+
+## Look after it
+
+After changing settings, restart the app. The other two commands show its log and the HTTPS log. Run these on the server:
+
+```bash
+sudo systemctl restart forgeboard
+sudo journalctl -u forgeboard -n 100
+sudo journalctl -u caddy -n 100
+```
+
+### Backups
+
+The database and uploads are saved every night, and before each update, in `/var/backups/forgeboard`. They are kept for about 7 days. Oracle can reclaim idle free servers, so **copy them to your PC regularly**:
+
+```powershell
+scp -i KEY_PATH -r ubuntu@SERVER_IP:/var/backups/forgeboard .\forgeboard-backups
+```
+
+Keep that folder out of Git; it contains customer data.
+
+To restore, run this on the server with the `STAMP` you want. It **replaces the current data**:
+
+```bash
+sudo forgeboard-backup
+sudo systemctl stop forgeboard
+sudo sh -c 'cd / && runuser -u postgres -- pg_restore --clean --if-exists --exit-on-error --single-transaction -d forgeboard < /var/backups/forgeboard/db-STAMP.dump'
+sudo mv /var/lib/forgeboard/uploads /var/lib/forgeboard/uploads.old
+sudo tar -C /var/lib/forgeboard -xzpf /var/backups/forgeboard/uploads-STAMP.tar.gz
+sudo systemctl start forgeboard
+```

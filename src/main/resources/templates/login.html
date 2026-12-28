@@ -1,79 +1,44 @@
 <!doctype html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#f6f5ff">
-  <title>Sign in · ForgeBoard</title>
-  <link rel="stylesheet" href="/css/app.css?v=20261205-feature-pack1">
-</head>
-<body class="auth-page auth-login">
-  <div class="auth-atmosphere" aria-hidden="true">
-    <span class="ambient-orb orb-one"></span><span class="ambient-orb orb-two"></span>
-    <span class="ambient-orb orb-three"></span><span class="ambient-grid"></span>
-    <span class="ambient-star star-one">✦</span><span class="ambient-star star-two">✧</span>
-  </div>
+<head th:replace="~{fragments :: head('Sign in')}"></head>
+<body class="auth-page" th:attr="data-mode=${mode?.key},data-company=${ready ? company?.companyCode : null}">
+<section th:replace="~{fragments :: showcase(${mode == null ? 'Know what happens next.' : mode.title}, ${mode == null ? 'Tasks, deadlines and the people doing the work, on one board your whole team can read.' : mode.text})}"></section>
+<main class="auth-side"><div class="auth-card">
+  <p class="auth-company" th:if="${company != null and (mode == null or mode.forCompany)}"><img class="company-logo" th:if="${!company.logoUrl.isEmpty()}" th:src="${company.logoUrl}" alt=""><span class="company-mark" th:if="${company.logoUrl.isEmpty()}" aria-hidden="true" th:text="${#strings.toUpperCase(#strings.substring(company.name, 0, 1))}">A</span><span><b th:text="${company.name}">Company</b><small th:text="${company.companyCode}">code</small></span><a th:href="@{/login(as=${mode?.key})}">Change</a></p>
+  <h1 th:text="${mode == null ? 'Sign in' : mode.label}">Sign in</h1>
+  <p class="lead" th:text="${mode == null ? 'Choose how you use ForgeBoard.' : (ready ? 'Sign in with your own email and password.' : 'First, tell us which company you work for.')}">Lead</p>
+  <div class="alert success" role="status" th:if="${param.registered}">Your workspace is ready. Choose Company tech admin to sign in.</div>
+  <div class="alert success" role="status" th:if="${param.logout}">You are signed out.</div>
+  <div class="alert" role="alert" th:if="${companyUnknown}">We couldn't find a company with that code. Check it with your company's tech admin.</div>
+  <div class="alert" role="alert" th:if="${param.error}">Email or password is incorrect.</div>
+  <div class="alert" role="alert" th:if="${param.refused}" th:text="${'That account can''t sign in as ' + (mode == null ? 'this type' : mode.label) + (company == null ? '' : ' at ' + company.name) + '. Check the company, or choose the type that matches your role.'}">Refused</div>
+  <div class="alert" role="alert" th:if="${param.expired}">That took too long, so the sign-in was cancelled. Please start again.</div>
+  <div class="alert" role="alert" th:if="${param.google_error}">Google sign-in didn't complete. Please try again or use your password.</div>
+  <div class="alert" role="alert" th:if="${param.google_unknown}">No account uses that Google email. Ask your company's tech admin to add you.</div>
+  <div class="alert" role="alert" th:if="${param.google_link}">An account with that email already exists. Sign in with your password once to connect Google.</div>
 
-  <main class="auth-layout">
-    <section class="auth-showcase" aria-label="ForgeBoard introduction">
-      <a class="auth-brand auth-brand-left" href="/">
-        <span class="brand-mark">F</span>
-        <span><b>ForgeBoard</b><small>BY FORGESOFT</small></span>
-      </a>
+  <nav class="mode-list" aria-label="Sign-in type" th:if="${mode == null}">
+    <a th:each="m : ${modes}" th:href="@{/login(as=${m.key},company=${m.forCompany ? company?.companyCode : null})}" th:attr="data-mode=${m.key}"><span><b th:text="${m.label}">Type</b><small th:text="${m.hint}">Hint</small></span><i aria-hidden="true">→</i></a>
+  </nav>
 
-      <div class="showcase-copy">
-        <div class="showcase-pill"><i></i> YOUR TEAM'S WORKSPACE, IN SYNC</div>
-        <h2>Make great work<br>feel <span>effortless.</span></h2>
-        <p>Bring projects, people, and progress into one calm, clear space. Spend less time chasing updates and more time moving forward.</p>
-        <div class="showcase-points">
-          <span><b>✦</b> One place for every project</span>
-          <span><b>↗</b> Momentum everyone can see</span>
-        </div>
-      </div>
+  <form method="get" action="/login" class="form" th:if="${mode != null and !ready}">
+    <input type="hidden" name="as" th:value="${mode.key}">
+    <label>Company code<input name="company" id="companyCode" th:value="${param.company}" placeholder="acme-industries" required autofocus autocapitalize="none" spellcheck="false" autocomplete="organization" maxlength="60"><small>It's in the sign-in link from your company's tech admin.</small></label>
+    <button class="btn btn-primary btn-wide" type="submit">Continue</button>
+    <a class="auth-aside" th:if="${mode.key == 'admin'}" href="/login?as=admin&amp;nocode">I don't know my company code</a>
+  </form>
 
-      <div class="showcase-visual" aria-hidden="true">
-        <div class="visual-orbit orbit-a"></div><div class="visual-orbit orbit-b"></div>
-        <div class="visual-window">
-          <div class="visual-window-head">
-            <div class="window-dots"><i></i><i></i><i></i></div>
-            <span>Product launch <b>·</b> Team board</span>
-            <span class="visual-live"><i></i> Live</span>
-          </div>
-          <div class="visual-window-body">
-            <div class="visual-summary"><div><small>PROJECT PROGRESS</small><strong>78%</strong><span>You're on a roll <b>↗</b></span></div><div class="visual-ring"><span>78%</span></div></div>
-            <div class="visual-columns">
-              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-violet"></i> To do <small>2</small></div><div class="visual-task"><b>Review user feedback</b><span><i></i><i></i><i></i></span></div></div>
-              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-blue"></i> In progress <small>1</small></div><div class="visual-task visual-task-active"><b>Polish the new experience</b><span><i></i><i></i></span></div><div class="visual-task"><b>Prepare release notes</b><span><i></i><i></i><i></i></span></div></div>
-              <div class="visual-column"><div class="visual-column-title"><i class="v-dot dot-green"></i> Done <small>4</small></div><div class="visual-task visual-task-done"><b>Align the project team</b><span>✓ Completed</span></div></div>
-            </div>
-          </div>
-        </div>
-        <div class="floating-chip chip-top"><span class="chip-icon">✦</span><span><b>Team in sync</b><small>Updates are flowing</small></span><i class="chip-pulse"></i></div>
-        <div class="floating-chip chip-bottom"><span class="chip-check">✓</span><span><b>Milestone reached</b><small>Nice work, team!</small></span></div>
-        <div class="visual-spark spark-a">✧</div><div class="visual-spark spark-b">✦</div>
-      </div>
+  <form method="post" th:action="@{/login}" class="form" th:if="${ready}">
+    <input type="hidden" name="as" th:value="${mode.key}"><input type="hidden" name="company" th:if="${mode.forCompany and company != null}" th:value="${company.companyCode}">
+    <label>Email address<input type="email" name="username" placeholder="you@company.com" required autofocus autocomplete="username"></label>
+    <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn btn-primary btn-wide" type="submit">Sign in</button>
+  </form>
 
-      <div class="showcase-caption"><span>PLAN WITH CLARITY</span><i></i><span>BUILD WITH MOMENTUM</span><i></i><span>CELEBRATE PROGRESS</span></div>
-    </section>
-
-    <section class="auth-side">
-      <div class="auth-card">
-        <div class="auth-card-topline"><span class="auth-kicker">WELCOME BACK</span><span class="secure-note"><span>♢</span> Secure sign in</span></div>
-        <h1>Good to see you again.</h1>
-        <p class="auth-lead">Sign in to pick up right where your team left off.</p>
-        <div class="alert success" th:if="${param.registered}">Your workspace is ready. Sign in to continue.</div>
-        <div class="alert" th:if="${param.error}">Email or password is incorrect.</div>
-        <form method="post" th:action="@{/login}" class="auth-form">
-          <label>Email address<input type="email" name="username" placeholder="you@company.com" required autocomplete="username"></label>
-          <label>Password<input type="password" name="password" placeholder="Your password" required autocomplete="current-password"></label>
-          <button class="btn btn-primary btn-wide auth-submit" type="submit">Sign in <span>→</span></button>
-        </form>
-        <div class="auth-foot">New to ForgeBoard? <a href="/register">Create an account</a></div>
-      </div>
-      <div class="auth-bottom"><span class="bottom-spark">✦</span> Organize work. Bring teams together. Ship better.</div>
-      <div class="auth-legal">A little more clarity. A lot more momentum. <span>© ForgeSoft</span></div>
-    </section>
-  </main>
-  <script>document.querySelectorAll('.auth-form input').forEach((input)=>{input.addEventListener('focus',()=>input.closest('label').classList.add('is-focused'));input.addEventListener('blur',()=>input.closest('label').classList.remove('is-focused'));});</script>
+  <div class="auth-after" th:if="${mode == null or ready}"><div th:replace="~{fragments :: google}"></div></div>
+  <p class="auth-foot" th:if="${mode != null}"><a data-key="b" th:href="@{/login(company=${company?.companyCode})}">Choose another sign-in type</a></p>
+  <p class="auth-foot" th:if="${mode == null and company == null}">New company? <a href="/register" data-key="n">Create an account</a></p>
+</div></main>
+<script src="/js/auth.js?v=20270101"></script>
 </body>
 </html>
