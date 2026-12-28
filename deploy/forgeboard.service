@@ -1,14 +1,16 @@
 [Unit]
 Description=ForgeBoard
 After=network-online.target postgresql.service
-Wants=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/opt/forgeboard/app.jar
 
 [Service]
 User=forgeboard
 Group=forgeboard
 WorkingDirectory=/var/lib/forgeboard
-EnvironmentFile=/etc/forgeboard/forgeboard.env
-ExecStart=/usr/bin/java -XX:MaxRAMPercentage=50 -jar /opt/forgeboard/forgeboard.jar
+EnvironmentFile=-/etc/forgeboard.env
+EnvironmentFile=-/etc/forgeboard/forgeboard.env
+ExecStart=/usr/bin/java -Xms128m -Xmx384m -XX:+UseSerialGC -jar /opt/forgeboard/app.jar
 # Java exits with 143 on a normal stop.
 SuccessExitStatus=143
 Restart=on-failure

@@ -55,6 +55,18 @@ powershell -ExecutionPolicy Bypass -File deploy\deploy.ps1 -Server SERVER_IP -Ke
 
 Use the same command for every update. It sends your **last commit**, then builds and tests it on the server, so your PC does not need Java 21. If the new version does not start, the previous one is restored. Everyone has to sign in again after a deploy.
 
+## Optional: deploy from GitHub Actions
+
+Choose this instead of the manual setup above; do not run both setup scripts on the same VM.
+
+1. Use an Ubuntu 22.04+ VM, open TCP ports 80 and 443 in its firewall, and point a DNS A record for your domain to its public IP.
+2. Create a deploy key with `ssh-keygen -t ed25519 -f forgeboard_deploy -N "" -C deploy`.
+3. Copy the `deploy` folder to the VM and run `sudo bash setup-server.sh your.domain "PASTE forgeboard_deploy.pub HERE"`.
+4. Add the `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS` and `DEPLOY_SSH_KEY` values printed by the script as GitHub Actions secrets, and set the `DEPLOY_ENABLED` repository variable to `true`.
+5. Pushes build, test and start the app in GitHub Actions. Deployment runs only for `main` after those steps pass. You can also select **Actions > Build and deploy > Run workflow** on `main`.
+
+Never commit the private key or `/etc/forgeboard.env`. The server backs up PostgreSQL and restores the previous JAR if the health check fails; a rollback does not restore the database.
+
 Open `https://board.example.com`.
 
 ## Look after it

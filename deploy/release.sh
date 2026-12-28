@@ -4,8 +4,8 @@
 set -euo pipefail
 
 NEW="${1:-}"
-APP=/opt/forgeboard/forgeboard.jar
-PREVIOUS=/opt/forgeboard/forgeboard.previous.jar
+APP=/opt/forgeboard/app.jar
+PREVIOUS=/opt/forgeboard/previous.jar
 
 [[ $EUID -eq 0 ]] || { echo "Run this with sudo." >&2; exit 1; }
 [[ -s "$NEW" ]] || { echo "JAR not found: $NEW" >&2; exit 1; }
