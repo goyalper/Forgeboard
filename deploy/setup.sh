@@ -16,6 +16,16 @@ ENV_FILE=/etc/forgeboard/forgeboard.env
 [[ -z "$DEPLOY_KEY" || "$DEPLOY_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [A-Za-z0-9@._-]+)?$ ]] \
   || { echo "The deploy key must be one ssh-ed25519 PUBLIC key, in quotes." >&2; exit 1; }
 
+# Java and PostgreSQL together need swap on a small (1 GB) server.
+if (( $(awk '/^MemTotal/ {print $2}' /proc/meminfo) < 2000000 )) && [[ -z "$(swapon --show --noheadings)" ]]; then
+  echo "== Adding 2 GB of swap"
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
 echo "== Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
