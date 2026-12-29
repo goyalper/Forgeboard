@@ -29,8 +29,12 @@ class DemoLoginsTest {
     private final PasswordEncoder encoder = new BCryptPasswordEncoder(4);
 
     private void start(boolean demo, String database) {
+        start(demo, database, "Demo@12345");
+    }
+
+    private void start(boolean demo, String database, String password) {
         new DemoLogins(users, workspaces, members, boards, columns, tasks, new CompanyCodes(workspaces, members), encoder,
-                demo, "Demo@12345", database).run();
+                demo, password, database).run();
     }
 
     private AppUser user(String email) {
@@ -53,7 +57,22 @@ class DemoLoginsTest {
     }
 
     @Test
-    void neverWorksWithoutTheSettingOrOnAServerDatabase() {
+    void aServerDatabaseGetsOnlyCompanyLoginsWithAPrivatePassword() {
+        String secret = "a-long-private-password";
+        start(true, POSTGRES, "too-short");
+        assertEquals(0, users.count());
+        start(true, POSTGRES, secret);
+        assertTrue(users.findByEmailIgnoreCase(DemoLogins.OWNER).isEmpty());
+        for (String email : List.of(DemoLogins.ADMIN, DemoLogins.MANAGER, DemoLogins.EMPLOYEE)) {
+            assertTrue(user(email).isEnabled() && encoder.matches(secret, user(email).getPasswordHash()), email);
+            assertEquals("USER", user(email).getPlatformRole());
+        }
+        start(false, POSTGRES, secret);
+        assertFalse(user(DemoLogins.ADMIN).isEnabled());
+    }
+
+    @Test
+    void neverWorksWithoutTheSettingOrOnAServerWithThePublicPassword() {
         start(true, POSTGRES);
         assertEquals(0, users.count());
         for (Runnable other : List.<Runnable>of(() -> start(false, H2), () -> start(true, POSTGRES))) {

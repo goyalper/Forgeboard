@@ -40,8 +40,14 @@ services:
         value: "true"
       - key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
         value: "5"
+      # Demo Company logins. Render makes up the password; read it under Environment. Set to "false" to disable them.
       - key: DEMO_USER_ENABLED
-        value: "false"
+        value: "true"
+      - key: DEMO_USER_PASSWORD
+        generateValue: true
+      # Blank on purpose: skips the extra owner@forgesoft.in demo account, so that address stays free for you.
+      - key: DEMO_USER_EMAIL
+        value: " "
 
 databases:
   - name: forgeboard-db

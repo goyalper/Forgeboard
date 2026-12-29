@@ -68,7 +68,9 @@ The same setting also creates one login for each sign-in type, all with the demo
 | Company manager | `manager@demo.test` | `demo-company` |
 | Employee / executive | `employee@demo.test` | `demo-company` |
 
-The application owner login can see every company in the database and its password is public. These four therefore work only while the app runs with `DEMO_USER_ENABLED=true` on a local H2 database; starting without the setting, or on PostgreSQL, disables them.
+The application owner login can see every company in the database and its password is public. These four therefore work only while the app runs with `DEMO_USER_ENABLED=true` on a local H2 database. On PostgreSQL, the three company logins also work if `DEMO_USER_PASSWORD` is a private password of at least 16 characters; the application owner login never does. Any other start disables them.
+
+On Render, the password is generated and shown under **Environment** as `DEMO_USER_PASSWORD`. Changing it later does not change the password of demo accounts that already exist.
 
 Turning the setting off does not disable `owner@forgesoft.in` if an earlier run already created it. Disable that account from the platform console, or change its password, before exposing the database publicly.
 
@@ -292,7 +294,7 @@ These are intentionally not represented as complete features:
 
 ## Hosting notes
 
-GitHub Pages cannot run this Spring Boot application. Deploy the backend/UI to a Java-capable VPS or platform, use PostgreSQL, put HTTPS in front of it, and point `board.forgesoft.in` to that host. Keep `forgesoft.in` for the public marketing site if desired. Keep `DEMO_USER_ENABLED` unset in production. Create the platform owner with the one-time `PLATFORM_OWNER_ENABLED` bootstrap described above **before** opening registration to the public, and disable that bootstrap immediately afterward.
+GitHub Pages cannot run this Spring Boot application. Deploy the backend/UI to a Java-capable VPS or platform, use PostgreSQL, put HTTPS in front of it, and point `board.forgesoft.in` to that host. Keep `forgesoft.in` for the public marketing site if desired. Set `DEMO_USER_ENABLED=false` before real customers use the site. Create the platform owner with the one-time `PLATFORM_OWNER_ENABLED` bootstrap described above **before** opening registration to the public, and disable that bootstrap immediately afterward.
 
 ## Build verification status
 

@@ -15,12 +15,15 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * One demo login for each sign-in type, for local use. Their password is public, so they work only while the app
- * runs with the demo setting on and a local H2 database; any other start disables them.
+ * One demo login for each sign-in type, while the demo setting is on. The default password is public, so on a server
+ * database they need a private one (DEMO_USER_PASSWORD), and the application owner, who sees every company, is left out.
+ * Any other start disables them.
  */
 @Component
 public class DemoLogins implements CommandLineRunner {
     static final String OWNER = "owner@demo.test", ADMIN = "admin@demo.test", MANAGER = "manager@demo.test", EMPLOYEE = "employee@demo.test";
+    static final String PUBLIC_PASSWORD = "Demo@12345";
+    private static final int MIN_PRIVATE_LENGTH = 16;
     private static final Logger log = LoggerFactory.getLogger(DemoLogins.class);
 
     private final AppUserRepository users;
@@ -31,7 +34,7 @@ public class DemoLogins implements CommandLineRunner {
     private final TaskRepository tasks;
     private final CompanyCodes codes;
     private final PasswordEncoder encoder;
-    private final boolean active;
+    private final boolean active, local;
     private final String password;
 
     public DemoLogins(AppUserRepository users, WorkspaceRepository workspaces, WorkspaceMemberRepository members,
@@ -46,7 +49,8 @@ public class DemoLogins implements CommandLineRunner {
         this.tasks = tasks;
         this.codes = codes;
         this.encoder = encoder;
-        this.active = enabled && database.startsWith("jdbc:h2:");
+        this.local = database.startsWith("jdbc:h2:");
+        this.active = enabled && (local || (password.length() >= MIN_PRIVATE_LENGTH && !password.equals(PUBLIC_PASSWORD)));
         this.password = password;
     }
 
@@ -54,15 +58,11 @@ public class DemoLogins implements CommandLineRunner {
     @Transactional
     public void run(String... args) {
         if (!active) {
-            for (String email : List.of(OWNER, ADMIN, MANAGER, EMPLOYEE)) {
-                users.findByEmailIgnoreCase(email).filter(AppUser::isEnabled).ifPresent(user -> {
-                    user.setEnabled(false);
-                    users.save(user);
-                });
-            }
+            disable(OWNER, ADMIN, MANAGER, EMPLOYEE);
             return;
         }
-        AppUser owner = account(OWNER, "Omar Owner"), admin = account(ADMIN, "Tara Techadmin");
+        if (!local) disable(OWNER);
+        AppUser owner = local ? account(OWNER, "Omar Owner") : null, admin = account(ADMIN, "Tara Techadmin");
         AppUser manager = account(MANAGER, "Maya Manager"), employee = account(EMPLOYEE, "Esha Employee");
         if (owner != null) {
             owner.setPlatformRole("PLATFORM_OWNER");
@@ -76,6 +76,13 @@ public class DemoLogins implements CommandLineRunner {
         if (employee != null) join(company, employee, "MEMBER");
         if (manager != null && employee != null) putInDepartment(manager, employee);
         sampleWork(company, admin);
+    }
+
+    private void disable(String... emails) {
+        for (String email : emails) users.findByEmailIgnoreCase(email).filter(AppUser::isEnabled).ifPresent(user -> {
+            user.setEnabled(false);
+            users.save(user);
+        });
     }
 
     /** The demo account, created if needed; null if somebody else has registered that address. */
