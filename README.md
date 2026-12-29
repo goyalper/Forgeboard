@@ -281,6 +281,15 @@ These are intentionally not represented as complete features:
 7. **File safety:** files are stored privately outside the static web root with extension/size checks and authenticated workspace access. Malware scanning and managed object storage are not included. Do not accept untrusted uploads at scale until those controls are added.
 8. **Production hardening:** this starter uses Hibernate `ddl-auto: update`; add Flyway migrations, security review, rate limits on sign-in, audit logs, backup/restore tests, monitoring, and deployment secrets management. There is no independent penetration test.
 
+## Deploy to Render
+
+`render.yaml` describes the whole setup: the web app (built from `Dockerfile`), PostgreSQL, and `forgeboard.forgesoft.in`.
+
+- **CI/CD:** every push builds and tests the app, then starts the Docker image against PostgreSQL with 512 MB of memory. Render deploys `main` only when both checks pass, and keeps the old version running if the new one fails its health check.
+- **Work flow:** push a branch, wait for the green tick, then merge it to `main`.
+- **Secrets:** add mail, Google, Razorpay and `PLATFORM_OWNER_` values in Render under **forgeboard > Environment**, never in `render.yaml`. This repository is public.
+- **Free plan limits:** the app sleeps after 15 minutes without visitors and takes a minute or more to wake. Uploaded files are lost on every restart. SMTP ports 25, 465 and 587 are blocked. The free database expires 30 days after it is created. Move to paid plans and add a disk for uploads before real customers use it.
+
 ## Hosting notes
 
 GitHub Pages cannot run this Spring Boot application. Deploy the backend/UI to a Java-capable VPS or platform, use PostgreSQL, put HTTPS in front of it, and point `board.forgesoft.in` to that host. Keep `forgesoft.in` for the public marketing site if desired. Keep `DEMO_USER_ENABLED` unset in production. Create the platform owner with the one-time `PLATFORM_OWNER_ENABLED` bootstrap described above **before** opening registration to the public, and disable that bootstrap immediately afterward.

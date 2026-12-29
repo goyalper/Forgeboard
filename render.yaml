@@ -1,0 +1,53 @@
+# Render Blueprint: the web app, its PostgreSQL database and the domain.
+# Never put passwords or keys here (this repository is public). Add them in Render under Environment.
+services:
+  - type: web
+    name: forgeboard
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    # Deploy a commit only after its GitHub Actions checks pass.
+    autoDeployTrigger: checksPass
+    healthCheckPath: /api/health
+    domains:
+      - forgeboard.forgesoft.in
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: postgres
+      # Spring fills in the ${...} parts from the variables below.
+      - key: DB_URL
+        value: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}
+      - key: DB_HOST
+        fromDatabase: { name: forgeboard-db, property: host }
+      - key: DB_PORT
+        fromDatabase: { name: forgeboard-db, property: port }
+      - key: DB_NAME
+        fromDatabase: { name: forgeboard-db, property: database }
+      - key: DB_USERNAME
+        fromDatabase: { name: forgeboard-db, property: user }
+      - key: DB_PASSWORD
+        fromDatabase: { name: forgeboard-db, property: password }
+      - key: APP_BASE_URL
+        value: https://forgeboard.forgesoft.in
+      - key: APP_TIME_ZONE
+        value: Asia/Kolkata
+      - key: SERVER_FORWARD_HEADERS_STRATEGY
+        value: framework
+      - key: SERVER_SERVLET_SESSION_COOKIE_SECURE
+        value: "true"
+      - key: SPRING_THYMELEAF_CACHE
+        value: "true"
+      - key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+        value: "5"
+      - key: DEMO_USER_ENABLED
+        value: "false"
+
+databases:
+  - name: forgeboard-db
+    plan: free
+    region: singapore
+    databaseName: forgeboard
+    user: forgeboard
+    # Only services in this Render account can connect.
+    ipAllowList: []
